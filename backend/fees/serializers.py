@@ -33,6 +33,7 @@ class FeePaymentSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     challan_no = serializers.ReadOnlyField()
     month_label = serializers.SerializerMethodField()
+    breakdown = serializers.SerializerMethodField()
     status = serializers.ChoiceField(choices=["paid", "pending"], required=False)
     received_by_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
 
@@ -41,7 +42,7 @@ class FeePaymentSerializer(serializers.ModelSerializer):
         fields = [
             "id", "challan_no", "student", "student_name", "father_name", "roll_no",
             "school_class", "class_label", "month", "month_label",
-            "amount", "arrears", "fine", "fine_note", "total",
+            "amount", "arrears", "fine", "fine_note", "total", "breakdown",
             "due_date", "status", "paid_on", "received_by_name",
         ]
         extra_kwargs = {
@@ -84,6 +85,22 @@ class FeePaymentSerializer(serializers.ModelSerializer):
 
     def get_month_label(self, obj):
         return obj.month.strftime("%B %Y") if obj.month else ""
+
+    def get_breakdown(self, obj):
+        """For an unpaid challan: which older months are folded into its arrears."""
+        if obj.status != FeePayment.Status.PENDING or not obj.arrears:
+            return []
+        from .billing import chain_before
+
+        return [
+            {
+                "month_label": (c.month or c.due_date).strftime("%B %Y"),
+                "amount": c.amount,
+                "fine": c.fine,
+                "total": c.amount + c.fine,
+            }
+            for c in chain_before(obj)
+        ]
 
     def to_representation(self, obj):
         data = super().to_representation(obj)

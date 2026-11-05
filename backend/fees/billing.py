@@ -17,12 +17,13 @@ from datetime import date
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from accounts.models import StudentProfile
 from notifications.models import Notification
 from notifications.service import admin_users, notify
 
-from .models import FeePayment, FeeStructure
+from .models import FeePayment, FeeStructure, SuppressedChallan
 
 log = logging.getLogger(__name__)
 DUE_DAY = 10
@@ -50,8 +51,30 @@ def monthly_fee_for(profile, class_fees):
     return class_fees.get(entry.school_class_id)
 
 
-def generate_for_month(month, notify_people=True):
-    """Create the challans for `month` (a date on the 1st). Safe to run again: it only fills gaps."""
+def has_challan(student, month):
+    """True if this student already has a challan billing `month` (including old hand-made ones
+    that have no `month` but are due inside it)."""
+    last_day = date(month.year, month.month, monthrange(month.year, month.month)[1])
+    return FeePayment.objects.filter(student=student).filter(
+        Q(month=month) | Q(month__isnull=True, due_date__gte=month, due_date__lte=last_day)
+    ).exists()
+
+
+def chain_before(challan):
+    """Every older challan that was folded (directly or through other challans) into this one, oldest first."""
+    found, stack = [], list(challan.carried_from.all())
+    while stack:
+        c = stack.pop()
+        found.append(c)
+        stack.extend(c.carried_from.all())
+    found.sort(key=lambda c: (c.month or c.due_date, c.id))
+    return found
+
+
+def generate_for_month(month, notify_people=True, include_removed=False):
+    """Create the challans for `month` (a date on the 1st). Safe to run again: it only fills gaps.
+
+    A challan the admin deleted on purpose is not created again unless include_removed=True."""
     month = month_start(month)
     last_day = date(month.year, month.month, monthrange(month.year, month.month)[1])
     due = date(month.year, month.month, DUE_DAY)
@@ -63,12 +86,16 @@ def generate_for_month(month, notify_people=True):
         StudentProfile.objects.select_related("user", "roster_entry")
         .filter(user__is_active=True, roster_entry__is_claimed=True)
     )
-    created, skipped_no_fee = [], 0
+    removed = set(SuppressedChallan.objects.filter(month=month).values_list("student_id", flat=True))
+    created, skipped_no_fee, skipped_removed = [], 0, 0
     for profile in profiles:
         user = profile.user
         if profile.roster_entry.created_at.date() > last_day:
             continue  # enrolled after this month
-        if FeePayment.objects.filter(student=user, month=month).exists():
+        if has_challan(user, month):
+            continue
+        if user.pk in removed and not include_removed:
+            skipped_removed += 1
             continue
         fee = monthly_fee_for(profile, class_fees)
         if not fee:
@@ -113,7 +140,14 @@ def generate_for_month(month, notify_people=True):
             kind=Notification.Kind.CHALLAN,
             link="/fees/pending",
         )
-    return {"month": month.isoformat(), "created": len(created), "skipped_no_fee": skipped_no_fee}
+    if include_removed:
+        SuppressedChallan.objects.filter(month=month, student__in=[c.student for c in created]).delete()
+    return {
+        "month": month.isoformat(),
+        "created": len(created),
+        "skipped_no_fee": skipped_no_fee,
+        "skipped_removed": skipped_removed,
+    }
 
 
 def ensure_current_month():

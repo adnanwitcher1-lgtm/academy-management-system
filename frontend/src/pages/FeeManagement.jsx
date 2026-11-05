@@ -88,22 +88,62 @@ function ClassSelect({ classes, value, onChange }) {
   );
 }
 
+// Admin edit form for one challan: fee, arrears, fine and due date.
+function EditChallanModal({ payment, onClose, onSaved, setError }) {
+  const [form, setForm] = useState({
+    amount: String(payment.amount), arrears: String(payment.arrears || 0),
+    fine: Number(payment.fine) ? String(payment.fine) : "", fine_note: payment.fine_note || "", due_date: payment.due_date,
+  });
+  const [saving, setSaving] = useState(false);
+  const total = Number(form.amount || 0) + Number(form.arrears || 0) + Number(form.fine || 0);
+  async function save(e) {
+    e.preventDefault();
+    setSaving(true); setError("");
+    try {
+      const updated = await api.updateFee(payment.id, {
+        amount: form.amount, arrears: form.arrears || 0, fine: form.fine || 0,
+        fine_note: Number(form.fine || 0) > 0 ? form.fine_note : "", due_date: form.due_date,
+      });
+      onSaved(updated);
+    } catch (err) { setError(err.message); setSaving(false); }
+  }
+  return (
+    <div className="fx-overlay" onClick={() => !saving && onClose()}>
+      <form className="fx-panel" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <div className="fx-head"><h3>Edit {payment.challan_no}: {titleCase(payment.student_name)}{payment.month_label ? " · " + payment.month_label : ""}</h3><button type="button" className="fx-x" onClick={onClose}>&times;</button></div>
+        <div className="fx-body fx-form">
+          <label>Monthly fee<input type="number" min="1" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required /></label>
+          <label>Arrears (previous unpaid)<input type="number" min="0" step="0.01" value={form.arrears} onChange={(e) => setForm({ ...form, arrears: e.target.value })} /></label>
+          <label>Fine (leave empty for none)<input type="number" min="0" step="0.01" value={form.fine} placeholder="0" onChange={(e) => setForm({ ...form, fine: e.target.value })} /></label>
+          <label>Fine reason (the student can see this)<input type="text" maxLength={200} value={form.fine_note} onChange={(e) => setForm({ ...form, fine_note: e.target.value })} placeholder="e.g. Late fee, lost book" /></label>
+          <label>Due date<input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} required /></label>
+          <div className="fx-row fx-row-total"><span>New total</span><strong>{money(total)}</strong></div>
+        </div>
+        <div className="fx-foot">
+          <button type="button" className="fx-btn" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="fx-btn fx-btn-primary" disabled={saving}>{saving ? "Saving..." : "Save changes"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onChanged }) {
-  const [data, setData] = useState({ results: [], summary: null });
+  const [data, setData] = useState({ results: [], summary: null, months: [], other: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [classFilter, setClassFilter] = useState("");
   const [paying, setPaying] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [monthFilter, setMonthFilter] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const d = await api.listPendingFees();
-      setData({ results: asList(d), summary: d?.summary || null });
+      setData({ results: asList(d), summary: d?.summary || null, months: d?.months || [], other: Number(d?.other_arrears || 0) });
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   }, [setError]);
@@ -114,10 +154,11 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
     const q = search.trim().toLowerCase();
     return data.results.filter((p) => {
       if (classFilter && String(p.school_class) !== classFilter) return false;
+      if (monthFilter && String(p.month || p.due_date).slice(0, 7) !== monthFilter) return false;
       if (!q) return true;
       return [p.student_name, p.father_name, p.roll_no, p.challan_no].some((v) => String(v || "").toLowerCase().includes(q));
     });
-  }, [data, search, classFilter]);
+  }, [data, search, classFilter, monthFilter]);
   const overdueN = data.results.filter((p) => p.due_date < today).length;
   const sm = data.summary || { count: 0, total: 0, overdue_total: 0, students: 0 };
 
@@ -131,36 +172,20 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
     } catch (e) { setError(e.message); }
     finally { setSaving(false); }
   }
-  function openEdit(p) {
-    setEditing(p);
-    setForm({ amount: String(p.amount), arrears: String(p.arrears || 0), fine: Number(p.fine) ? String(p.fine) : "", fine_note: p.fine_note || "", due_date: p.due_date });
-    setError("");
-  }
-  async function saveEdit(e) {
-    e.preventDefault();
-    setSaving(true); setError("");
-    try {
-      await api.updateFee(editing.id, {
-        amount: form.amount, arrears: form.arrears || 0, fine: form.fine || 0,
-        fine_note: Number(form.fine || 0) > 0 ? form.fine_note : "", due_date: form.due_date,
-      });
-      setNotice("Updated " + editing.challan_no + ".");
-      setEditing(null);
-      await load(); onChanged();
-    } catch (err) { setError(err.message); }
-    finally { setSaving(false); }
-  }
   async function generate() {
     setGenerating(true); setError("");
     try {
       const r = await api.generateMonthChallans();
       const made = r?.created ?? 0;
-      setNotice(made ? `Generated ${made} challan(s) for this month.` : "This month's challans already exist. Nothing new was needed.");
+      const gone = r?.skipped_removed ?? 0;
+      setNotice(
+        (made ? `Generated ${made} challan(s) for this month.` : "This month's challans already exist. Nothing new was needed.") +
+        (gone ? ` ${gone} you deleted earlier were not created again.` : "")
+      );
       await load(); onChanged();
     } catch (e) { setError(e.message); }
     finally { setGenerating(false); }
   }
-  const editTotal = editing ? Number(form.amount || 0) + Number(form.arrears || 0) + Number(form.fine || 0) : 0;
 
   return (
     <>
@@ -177,12 +202,40 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
         <div className="fx-stat"><span className="fx-tile fx-t-teal"><Ico name="trend" /></span><p>Students</p><strong>{sm.students}</strong><small>with something to pay</small></div>
       </div>
 
+      {data.months.length > 0 && (
+        <section className="fx-card fx-table-card">
+          <div className="fx-table-head">
+            <div><h3>Pending month by month</h3><p>What is still unpaid for each month, including months carried into newer challans.</p></div>
+          </div>
+          <div className="fx-scroll">
+            <table className="fx-table">
+              <thead><tr><th>Month</th><th className="r">Students</th><th className="r">Unpaid amount</th><th /></tr></thead>
+              <tbody>
+                {data.months.map((m) => (
+                  <tr key={m.month}>
+                    <td><strong>{m.month_label}</strong></td>
+                    <td className="r">{m.students}</td>
+                    <td className="r fx-amt">{money(m.total)}</td>
+                    <td><button type="button" className="fx-btn-line" onClick={() => setMonthFilter(monthFilter === m.month ? "" : m.month)}>{monthFilter === m.month ? "Show all" : "Challans of this month"}</button></td>
+                  </tr>
+                ))}
+                {data.other > 0 && <tr><td>Other / manual arrears</td><td className="r">-</td><td className="r fx-amt">{money(data.other)}</td><td /></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <section className="fx-card fx-table-card">
         <div className="fx-table-head">
           <div><h3>Pending fees</h3><p>Only unpaid challans. Carried-forward months are inside the arrears.</p></div>
           <div className="fx-table-tools">
             <input type="search" placeholder="Search name, roll no, challan..." value={search} onChange={(e) => setSearch(e.target.value)} />
             <ClassSelect classes={classes} value={classFilter} onChange={setClassFilter} />
+            <select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)}>
+              <option value="">All months</option>
+              {data.months.map((m) => <option key={m.month} value={m.month}>{m.month_label}</option>)}
+            </select>
           </div>
         </div>
         <div className="fx-scroll">
@@ -208,7 +261,7 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
                     <td>{p.class_label || "-"}</td>
                     <td>{p.month_label || "-"}</td>
                     <td className="r">{money(p.amount)}</td>
-                    <td className="r">{Number(p.arrears) ? money(p.arrears) : "-"}</td>
+                    <td className="r">{Number(p.arrears) ? <>{money(p.arrears)}{p.breakdown?.length > 0 && <small className="fx-sub">{p.breakdown.map((b) => b.month_label).join(", ")}</small>}</> : "-"}</td>
                     <td className="r">
                       {Number(p.fine) ? <>{money(p.fine)}{p.fine_note && <small className="fx-sub">{p.fine_note}</small>}</> : "-"}
                     </td>
@@ -217,7 +270,7 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
                     <td>
                       <div className="fx-row-actions">
                         <button type="button" className="fx-btn-solid" onClick={() => setPaying(p)}>Mark paid</button>
-                        {isAdmin && <button type="button" className="fx-btn-line" onClick={() => openEdit(p)}>Edit</button>}
+                        {isAdmin && <button type="button" className="fx-btn-line" onClick={() => setEditing(p)}>Edit</button>}
                         <button type="button" className="fx-btn-line" onClick={() => getPdf(p, setError)} title="Download PDF slip"><Ico name="pdf" size={15} /> PDF</button>
                       </div>
                     </td>
@@ -234,29 +287,15 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
           onSubmit={pay} onClose={() => setPaying(null)} />
       )}
       {editing && (
-        <div className="fx-overlay" onClick={() => !saving && setEditing(null)}>
-          <form className="fx-panel" onClick={(e) => e.stopPropagation()} onSubmit={saveEdit}>
-            <div className="fx-head"><h3>Edit {editing.challan_no}: {titleCase(editing.student_name)}</h3><button type="button" className="fx-x" onClick={() => setEditing(null)}>&times;</button></div>
-            <div className="fx-body fx-form">
-              <label>Monthly fee<input type="number" min="1" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required /></label>
-              <label>Arrears (previous unpaid)<input type="number" min="0" step="0.01" value={form.arrears} onChange={(e) => setForm({ ...form, arrears: e.target.value })} /></label>
-              <label>Fine (leave empty for none)<input type="number" min="0" step="0.01" value={form.fine} placeholder="0" onChange={(e) => setForm({ ...form, fine: e.target.value })} /></label>
-              <label>Fine reason (the student can see this)<input type="text" maxLength={200} value={form.fine_note} onChange={(e) => setForm({ ...form, fine_note: e.target.value })} placeholder="e.g. Late fee, lost book" /></label>
-              <label>Due date<input type="date" value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} required /></label>
-              <div className="fx-row fx-row-total"><span>New total</span><strong>{money(editTotal)}</strong></div>
-            </div>
-            <div className="fx-foot">
-              <button type="button" className="fx-btn" onClick={() => setEditing(null)} disabled={saving}>Cancel</button>
-              <button type="submit" className="fx-btn fx-btn-primary" disabled={saving}>{saving ? "Saving..." : "Save changes"}</button>
-            </div>
-          </form>
-        </div>
+        <EditChallanModal payment={editing} setError={setError} onClose={() => setEditing(null)}
+          onSaved={(u) => { setNotice("Updated " + u.challan_no + "."); setEditing(null); load(); onChanged(); }} />
       )}
     </>
   );
 }
 
-function HistoryPanel({ payments, loading, classes, onReceipt, setError }) {
+function HistoryPanel({ payments, loading, classes, onReceipt, setError, isAdmin, onEdited }) {
+  const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState("");
   const [classFilter, setClassFilter] = useState("");
   const [status, setStatus] = useState("");
@@ -313,6 +352,7 @@ function HistoryPanel({ payments, loading, classes, onReceipt, setError }) {
                   <td>{st === "paid" ? p.received_by_name || "-" : "-"}</td>
                   <td>
                     <div className="fx-row-actions">
+                      {isAdmin && st !== "carried" && <button type="button" className="fx-btn-line" onClick={() => setEditing(p)}>Edit</button>}
                       {st === "paid" && <button type="button" className="fx-btn-line" onClick={() => onReceipt(p)}>Print</button>}
                       <button type="button" className="fx-btn-line" onClick={() => getPdf(p, setError)}><Ico name="pdf" size={15} /> PDF</button>
                     </div>
@@ -325,6 +365,10 @@ function HistoryPanel({ payments, loading, classes, onReceipt, setError }) {
       </div>
       {rows.length > limit && (
         <div className="fx-more"><button type="button" className="fx-btn" onClick={() => setLimit(limit + 50)}>Show more ({rows.length - limit} left)</button></div>
+      )}
+      {editing && (
+        <EditChallanModal payment={editing} setError={setError} onClose={() => setEditing(null)}
+          onSaved={(u) => { setEditing(null); onEdited(u); }} />
       )}
     </section>
   );
@@ -643,7 +687,8 @@ export default function FeeManagement() {
           setError={setError} setNotice={setNotice} onChanged={load} />
       )}
       {section === "history" && (
-        <HistoryPanel payments={payments} loading={loading} classes={classes} onReceipt={setReceipt} setError={setError} />
+        <HistoryPanel payments={payments} loading={loading} classes={classes} onReceipt={setReceipt} setError={setError} isAdmin={isAdmin}
+          onEdited={(u) => { setPayments((list) => list.map((x) => (x.id === u.id ? u : x))); setNotice("Updated " + u.challan_no + "."); }} />
       )}
       {section === "structure" && <FeeStructurePanel />}
 

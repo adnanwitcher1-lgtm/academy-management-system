@@ -79,3 +79,19 @@ class FeePayment(models.Model):
 
     def __str__(self):
         return f"{self.challan_no} {self.student} {self.total}"
+
+
+class SuppressedChallan(models.Model):
+    """Remembers that the admin deleted this student's challan for a month, so the automatic
+    monthly generation does not quietly create it again."""
+
+    student = models.ForeignKey(User, on_delete=models.CASCADE, related_name="suppressed_challans")
+    month = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["student", "month"], name="one_suppression_per_student_month")
+        ]
+
+    def __str__(self):
+        return f"{self.student_id} {self.month:%Y-%m}"

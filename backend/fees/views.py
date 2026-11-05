@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count
-from rest_framework import permissions, status, viewsets
+from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -14,13 +14,19 @@ from notifications.models import Notification
 from notifications.service import notify
 
 from . import billing
-from .models import FeePayment, FeeStructure
+from .models import FeePayment, FeeStructure, SuppressedChallan
 from .pdf import fee_slip_response
 from .serializers import (
     FeePaymentSerializer,
     FeeStructureSerializer,
     GenerateChallansSerializer,
 )
+
+
+def billing_key(p):
+    """(sortable key, label) of the month a challan bills."""
+    d = p.month or p.due_date
+    return d.strftime("%Y-%m"), d.strftime("%B %Y")
 
 
 def _display_name(user):
@@ -104,7 +110,16 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
         return super().list(request, *args, **kwargs)
 
     def perform_create(self, serializer):
-        payment = serializer.save()
+        # Every challan belongs to a month (taken from its due date) and a student gets one per month,
+        # so a hand-made challan can never double up with the automatic one.
+        student = serializer.validated_data["student"]
+        month = billing.month_start(serializer.validated_data["due_date"])
+        if billing.has_challan(student, month):
+            raise serializers.ValidationError(
+                {"detail": f"This student already has a challan for {billing.month_label(month)}. Edit that one instead."}
+            )
+        SuppressedChallan.objects.filter(student=student, month=month).delete()
+        payment = serializer.save(month=month)
         self._after_save(payment, old_fine=0, old_status=None)
 
     def perform_update(self, serializer):
@@ -140,6 +155,9 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
         FeePayment.objects.filter(carried_to=instance).update(
             status=FeePayment.Status.PENDING, carried_to=None
         )
+        # Remember the deletion so the automatic monthly run does not create it again.
+        if instance.month:
+            SuppressedChallan.objects.get_or_create(student=instance.student, month=instance.month)
         instance.delete()
 
     @action(detail=True, methods=["get"])
@@ -156,9 +174,34 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
         today = date.today()
         total = sum((r.total for r in rows), Decimal("0"))
         overdue = sum((r.total for r in rows if r.due_date < today), Decimal("0"))
+
+        # Month-wise: what is still unpaid for each billed month (older months folded into arrears included).
+        by_month, other = {}, Decimal("0")
+
+        def add(label, key, amount, student_id):
+            slot = by_month.setdefault(key, {"month": key, "month_label": label, "total": Decimal("0"), "_students": set()})
+            slot["total"] += amount
+            slot["_students"].add(student_id)
+
+        for r in rows:
+            own = billing_key(r)
+            add(own[1], own[0], r.amount + r.fine, r.student_id)
+            explained = Decimal("0")
+            for c in billing.chain_before(r):
+                k = billing_key(c)
+                add(k[1], k[0], c.amount + c.fine, r.student_id)
+                explained += c.amount + c.fine
+            other += max(Decimal("0"), (r.arrears or Decimal("0")) - explained)
+        months = []
+        for key in sorted(by_month, reverse=True):
+            slot = by_month[key]
+            slot["students"] = len(slot.pop("_students"))
+            months.append(slot)
         return Response(
             {
                 "results": data,
+                "months": months,
+                "other_arrears": other,
                 "summary": {
                     "count": len(data),
                     "total": total,
@@ -177,7 +220,7 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
             target = date(year, month, 1)
         except ValueError:
             return Response({"detail": "Use a month like 2026-11."}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(billing.generate_for_month(target))
+        return Response(billing.generate_for_month(target, include_removed=bool(request.data.get("include_removed"))))
 
     @action(detail=False, methods=["post"])
     def generate(self, request):
@@ -221,6 +264,7 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
                 )
 
         created = skipped = 0
+        month = billing.month_start(due)
         with transaction.atomic():
             for school_class, amt in targets:
                 profiles = StudentProfile.objects.select_related("user").filter(
@@ -228,10 +272,11 @@ class FeePaymentViewSet(viewsets.ModelViewSet):
                     roster_entry__is_claimed=True,
                 )
                 for p in profiles:
-                    if FeePayment.objects.filter(student=p.user, due_date=due).exists():
+                    if billing.has_challan(p.user, month):
                         skipped += 1
                         continue
-                    FeePayment.objects.create(student=p.user, amount=amt, due_date=due)
+                    FeePayment.objects.create(student=p.user, amount=amt, due_date=due, month=month)
+                    SuppressedChallan.objects.filter(student=p.user, month=month).delete()
                     created += 1
         return Response({"created": created, "skipped": skipped, "classes": len(targets)})
 

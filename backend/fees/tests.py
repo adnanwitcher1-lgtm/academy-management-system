@@ -64,6 +64,9 @@ class MonthlyChallanTests(TestCase):
 
     def test_student_without_any_fee_is_skipped(self):
         free = make_student("R003", "No Fee", klass=make_class("PG"))
+        from accounts.models import StudentRoster
+
+        StudentRoster.objects.update(created_at="2026-01-05T00:00:00Z")
         out = billing.generate_for_month(OCT)
         self.assertEqual(out["skipped_no_fee"], 1)
         self.assertFalse(FeePayment.objects.filter(student=free).exists())
@@ -101,8 +104,9 @@ class FeeApiTests(TestCase):
         student.force_authenticate(self.ali)
         mine = student.get("/api/fees/payments/").data
         rows = mine["results"] if isinstance(mine, dict) else mine
-        self.assertEqual(Decimal(rows[0]["fine"]), 200)
-        self.assertEqual(rows[0]["fine_note"], "Late fee")
+        mine_row = next(r for r in rows if r["id"] == self.challan.id)
+        self.assertEqual(Decimal(mine_row["fine"]), 200)
+        self.assertEqual(mine_row["fine_note"], "Late fee")
 
     def test_only_the_admin_can_edit_a_challan(self):
         student = APIClient()
@@ -144,3 +148,84 @@ class FeeApiTests(TestCase):
         second = self.api.post("/api/fees/payments/generate-month/", {"month": "2026-10"}, format="json")
         self.assertEqual(first.data["created"], 2)
         self.assertEqual(second.data["created"], 0)
+
+
+class NoSurpriseChallanTests(TestCase):
+    """The bugs that made unwanted fees appear."""
+
+    def setUp(self):
+        self.admin = make_admin()
+        self.klass = make_class("10th", fee=2500)
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        from accounts.models import StudentRoster
+
+        StudentRoster.objects.update(created_at="2026-01-05T00:00:00Z")
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_deleted_challan_is_not_created_again(self):
+        billing.generate_for_month(NOV)
+        c = FeePayment.objects.get(student=self.ali, month=NOV)
+        self.assertEqual(self.api.delete(f"/api/fees/payments/{c.id}/").status_code, 204)
+        out = billing.generate_for_month(NOV)
+        self.assertEqual(out["created"], 0)
+        self.assertEqual(out["skipped_removed"], 1)
+        self.assertFalse(FeePayment.objects.filter(student=self.ali).exists())
+        # next month is unaffected
+        self.assertEqual(billing.generate_for_month(date(2026, 12, 1))["created"], 1)
+
+    def test_hand_made_challan_blocks_the_automatic_one(self):
+        r = self.api.post("/api/fees/payments/", {"student": self.ali.id, "amount": "2500", "due_date": "2026-11-12"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(FeePayment.objects.get(pk=r.data["id"]).month, NOV)
+        self.assertEqual(billing.generate_for_month(NOV)["created"], 0)
+        again = self.api.post("/api/fees/payments/", {"student": self.ali.id, "amount": "2500", "due_date": "2026-11-20"}, format="json")
+        self.assertEqual(again.status_code, 400)
+
+    def test_old_challan_without_month_still_counts_for_its_month(self):
+        FeePayment.objects.create(student=self.ali, amount=2500, due_date=date(2026, 11, 15))
+        self.assertEqual(billing.generate_for_month(NOV)["created"], 0)
+
+    def test_old_generate_endpoint_does_not_double_up(self):
+        billing.generate_for_month(NOV)
+        r = self.api.post("/api/fees/payments/generate/", {"due_date": "2026-11-25"}, format="json")
+        self.assertEqual(r.data["created"], 0)
+        self.assertEqual(FeePayment.objects.filter(student=self.ali).count(), 1)
+
+
+class PendingByMonthTests(TestCase):
+    def setUp(self):
+        self.admin = make_admin()
+        self.klass = make_class("10th", fee=2500)
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        from accounts.models import StudentRoster
+
+        StudentRoster.objects.update(created_at="2026-01-05T00:00:00Z")
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_unpaid_months_roll_forward_and_show_month_wise(self):
+        billing.generate_for_month(date(2026, 9, 1))
+        billing.generate_for_month(OCT)
+        billing.generate_for_month(NOV)
+        nov = FeePayment.objects.get(student=self.ali, month=NOV)
+        self.assertEqual(nov.total, Decimal("7500"))
+        r = self.api.get("/api/fees/payments/pending/")
+        row = r.data["results"][0]
+        self.assertEqual([b["month_label"] for b in row["breakdown"]], ["September 2026", "October 2026"])
+        by = {m["month"]: Decimal(str(m["total"])) for m in r.data["months"]}
+        self.assertEqual(by, {"2026-09": Decimal("2500"), "2026-10": Decimal("2500"), "2026-11": Decimal("2500")})
+        self.assertEqual(Decimal(str(r.data["summary"]["total"])), Decimal("7500"))
+
+    def test_paid_last_month_means_clean_new_challan(self):
+        billing.generate_for_month(OCT)
+        FeePayment.objects.filter(month=OCT).update(status="paid", paid_on=date(2026, 10, 5))
+        billing.generate_for_month(NOV)
+        self.assertEqual(FeePayment.objects.get(month=NOV).arrears, 0)
+
+    def test_admin_can_edit_amount_arrears_fine_and_due_date(self):
+        billing.generate_for_month(NOV)
+        c = FeePayment.objects.get(month=NOV)
+        r = self.api.patch(f"/api/fees/payments/{c.id}/", {"amount": "3000", "fine": "100", "due_date": "2026-11-15"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.data["total"]), Decimal("3100"))
