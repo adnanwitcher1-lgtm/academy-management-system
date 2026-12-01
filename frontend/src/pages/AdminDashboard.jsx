@@ -185,7 +185,8 @@ function Donut({ pending, done }) {
     </div>
   );
 }
-function FinanceSection({ f }) {
+function FinanceSection({ f, onMonth }) {
+  const nowMonth = new Date().toLocaleDateString("en-CA").slice(0, 7);
   const net = Number(f.net || 0);
   const loss = f.is_loss;
   const maxBar = Math.max(1, ...f.months.map((m) => Math.max(m.income, m.expenses)));
@@ -198,6 +199,18 @@ function FinanceSection({ f }) {
   );
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <span className="text-sm font-semibold text-slate-600">Showing: {f.month_label}</span>
+        <input type="month" value={f.month} max={nowMonth}
+          onChange={(e) => e.target.value && onMonth(e.target.value)}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm" aria-label="Choose month" />
+        {!f.is_current_month && (
+          <button type="button" onClick={() => onMonth("")} className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-700">This month</button>
+        )}
+        <Link to={`/fees?tab=history&month=${f.month}`} className="ml-auto text-sm font-semibold text-cyan-700 hover:underline">
+          All fee details of {f.month_label} &rarr;
+        </Link>
+      </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-7">
         {tile(`Income (${f.month_label})`, money(f.income), "text-emerald-600", `Fees ${money(f.fee_income)} + other ${money(f.other_income)}`)}
         <Link to="/collections" className="rounded-xl border border-slate-200 bg-white px-4 py-3 transition hover:border-cyan-300 hover:shadow-md">
@@ -211,8 +224,8 @@ function FinanceSection({ f }) {
           <div className={`whitespace-nowrap text-xl font-extrabold ${loss ? "text-rose-600" : "text-emerald-600"}`}>{money(Math.abs(net))}</div>
           <div className="text-xs text-slate-500">Income minus expenses</div>
         </div>
-        {tile("Pending fees", money(f.pending_total), "text-amber-600", `${f.pending_students} student(s)`)}
-        {tile("Overdue", money(f.overdue_total), "text-rose-600", "Past the 10th")}
+        {tile("Pending fees", money(f.pending_total), "text-amber-600", `${f.pending_students} student(s), as of today`)}
+        {tile("Overdue", money(f.overdue_total), "text-rose-600", "Past the 10th, as of today")}
         {tile("Collection rate", `${f.collection_rate}%`, "text-slate-800", `${money(f.collected_of_billed)} of ${money(f.billed_this_month)}`)}
       </div>
       <div className="grid gap-5 xl:grid-cols-3">
@@ -268,13 +281,14 @@ export default function AdminDashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [month, setMonth] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const [summary, pending, roster, inquiriesRaw] = await Promise.all([
-        api.dashboardSummary(),
+        api.dashboardSummary(month),
         api.pendingStudents(),
         api.listStudentRoster(),
         api.listInquiries(),
@@ -295,7 +309,7 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [month]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -338,7 +352,7 @@ export default function AdminDashboard() {
       }
     >
     <div className="space-y-6">
-      {data.finance && <FinanceSection f={data.finance} />}
+      {data.finance && <FinanceSection f={data.finance} onMonth={setMonth} />}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
         {miniStats.map(([label, value, to]) => (
           <Link key={label} to={to} className="rounded-xl border border-slate-200 bg-white px-4 py-3 transition hover:border-cyan-300 hover:shadow-md">

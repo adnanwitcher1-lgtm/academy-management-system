@@ -25,9 +25,10 @@ def _sum(qs):
     return float(qs.aggregate(t=Sum(TOTAL))["t"] or 0)
 
 
-def month_starts(n=6):
-    today = date.today()
-    y, m = today.year, today.month
+def month_starts(n=6, end=None):
+    """The n months up to and including `end` (default: this month), oldest first."""
+    end = end or date.today()
+    y, m = end.year, end.month
     out = []
     for i in range(n - 1, -1, -1):
         mm, yy = m - i, y
@@ -53,7 +54,7 @@ def billing_class(user):
     return str(klass) if klass else ""
 
 
-def finance_summary(today):
+def finance_summary(today, month=None):
     """Money in, money out and what is still owed, for the admin dashboard.
 
     income = fees actually received (by the day they were paid) + other collections (sheets, notes...); expenses = the Expenses page.
@@ -61,10 +62,10 @@ def finance_summary(today):
     live = FeePayment.objects.exclude(status=FeePayment.Status.CARRIED)
     paid = live.filter(status=FeePayment.Status.PAID)
     pending = live.filter(status=FeePayment.Status.PENDING)
-    this_month = month_starts(1)[0]
+    this_month = month_starts(1, end=month)[0]
 
     months = []
-    for d in month_starts(6):
+    for d in month_starts(6, end=this_month):
         nxt = next_month(d)
         fees_in = _sum(paid.filter(paid_on__gte=d, paid_on__lt=nxt))
         other_in = float(OtherCollection.objects.filter(date__gte=d, date__lt=nxt).aggregate(t=Sum("amount"))["t"] or 0)
@@ -96,7 +97,9 @@ def finance_summary(today):
     )
     salaries = TeacherProfile.objects.aggregate(t=Sum("salary"))["t"] or 0
     return {
+        "month": this_month.strftime("%Y-%m"),
         "month_label": this_month.strftime("%B %Y"),
+        "is_current_month": this_month == month_starts(1)[0],
         "income": now["income"],
         "fee_income": now["fee_income"],
         "other_income": now["other_income"],
@@ -118,7 +121,7 @@ def finance_summary(today):
         "months": months,
         "top_defaulters": defaulters,
         "expense_categories": [{"category": c["category"], "amount": float(c["t"])} for c in categories],
-        "new_admissions": StudentRoster.objects.filter(created_at__date__gte=this_month).count(),
+        "new_admissions": StudentRoster.objects.filter(created_at__date__gte=this_month, created_at__date__lt=next_month(this_month)).count(),
     }
 
 
@@ -129,6 +132,16 @@ class DashboardSummaryView(APIView):
         role = str(getattr(request.user, "role", "")).lower()
         if not (request.user.is_superuser or role in ("admin", "hod")):
             return Response({"detail": "Admins only."}, status=403)
+
+        selected_month = None
+        raw = request.query_params.get("month", "")
+        try:
+            y, m = (int(x) for x in raw.split("-"))
+            picked = date(y, m, 1)
+            if picked <= date.today():
+                selected_month = picked
+        except ValueError:
+            pass
 
         students = User.objects.filter(role__iexact="student")
         teachers = User.objects.filter(role__iexact="teacher")
@@ -174,7 +187,7 @@ class DashboardSummaryView(APIView):
                 "present_pct": present_pct,
                 "label": "Today" if present_pct is not None else "No attendance marked today",
             },
-            "finance": finance_summary(today),
+            "finance": finance_summary(today, selected_month),
             "fees": {
                 "collected_pct": collected,
                 "goal_pct": FEE_GOAL_PCT,

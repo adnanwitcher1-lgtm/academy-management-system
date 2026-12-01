@@ -205,7 +205,7 @@ export const api = {
   updateTimetableSlot: (id, payload) =>
     request(`/api/timetable/slots/${id}/`, { method: "PATCH", body: payload }),
   deleteTimetableSlot: (id) => request(`/api/timetable/slots/${id}/`, { method: "DELETE" }),
-  dashboardSummary: () => request("/api/dashboard/summary/"),
+  dashboardSummary: (month) => request("/api/dashboard/summary/" + (month ? `?month=${month}` : "")),
   getMyProfile: () => request("/api/profiles/me/"),
   updateMyProfile: (body) => request("/api/profiles/me/", { method: "PATCH", body }),
   changeMyPassword: (body) => request("/api/profiles/password/", { method: "POST", body }),

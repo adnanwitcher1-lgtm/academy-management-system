@@ -294,7 +294,8 @@ function PendingPanel({ classes, isAdmin, defaultName, setError, setNotice, onCh
   );
 }
 
-function HistoryPanel({ payments, loading, classes, onReceipt, setError, isAdmin, onEdited }) {
+function HistoryPanel({ payments, loading, classes, onReceipt, setError, isAdmin, onEdited, initialMonth }) {
+  const [monthFilter, setMonthFilter] = useState(initialMonth || "");
   const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState("");
   const [classFilter, setClassFilter] = useState("");
@@ -306,11 +307,12 @@ function HistoryPanel({ payments, loading, classes, onReceipt, setError, isAdmin
       .sort((a, b) => String(b.month || b.due_date).localeCompare(String(a.month || a.due_date)) || b.id - a.id)
       .filter((p) => {
         if (classFilter && String(p.school_class) !== classFilter) return false;
+        if (monthFilter && String(p.month || p.due_date).slice(0, 7) !== monthFilter) return false;
         if (status && computedStatus(p) !== status) return false;
         if (!q) return true;
         return [p.student_name, p.roll_no, p.challan_no, p.received_by_name].some((v) => String(v || "").toLowerCase().includes(q));
       });
-  }, [payments, search, classFilter, status]);
+  }, [payments, search, classFilter, status, monthFilter]);
   return (
     <section className="fx-card fx-table-card">
       <div className="fx-table-head">
@@ -318,6 +320,7 @@ function HistoryPanel({ payments, loading, classes, onReceipt, setError, isAdmin
         <div className="fx-table-tools">
           <input type="search" placeholder="Search student, challan, receiver..." value={search} onChange={(e) => { setSearch(e.target.value); setLimit(25); }} />
           <ClassSelect classes={classes} value={classFilter} onChange={setClassFilter} />
+          <input type="month" value={monthFilter} onChange={(e) => { setMonthFilter(e.target.value); setLimit(25); }} title="Challan month" aria-label="Challan month" />
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All statuses</option>
             <option value="paid">Paid</option>
@@ -687,7 +690,7 @@ export default function FeeManagement() {
           setError={setError} setNotice={setNotice} onChanged={load} />
       )}
       {section === "history" && (
-        <HistoryPanel payments={payments} loading={loading} classes={classes} onReceipt={setReceipt} setError={setError} isAdmin={isAdmin}
+        <HistoryPanel payments={payments} loading={loading} classes={classes} onReceipt={setReceipt} setError={setError} isAdmin={isAdmin} initialMonth={params.get("month") || ""}
           onEdited={(u) => { setPayments((list) => list.map((x) => (x.id === u.id ? u : x))); setNotice("Updated " + u.challan_no + "."); }} />
       )}
       {section === "structure" && <FeeStructurePanel />}

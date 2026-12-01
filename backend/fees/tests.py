@@ -229,3 +229,31 @@ class PendingByMonthTests(TestCase):
         r = self.api.patch(f"/api/fees/payments/{c.id}/", {"amount": "3000", "fine": "100", "due_date": "2026-11-15"}, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(Decimal(r.data["total"]), Decimal("3100"))
+
+
+class DashboardMonthTests(TestCase):
+    def setUp(self):
+        self.admin = make_admin()
+        klass = make_class("10th", fee=2500)
+        self.ali = make_student("R001", "Ali Raza", klass=klass)
+        FeePayment.objects.create(
+            student=self.ali, amount=2500, due_date=date(2026, 11, 10), month=NOV,
+            status="paid", paid_on=date(2026, 11, 8),
+        )
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_past_month_shows_its_own_money(self):
+        r = self.api.get("/api/dashboard/summary/?month=2026-11")
+        self.assertEqual(r.status_code, 200)
+        f = r.data["finance"]
+        self.assertEqual(f["month"], "2026-11")
+        self.assertEqual(f["month_label"], "November 2026")
+        self.assertEqual(f["fee_income"], 2500)
+        self.assertEqual(f["months"][-1]["month"], "Nov")
+
+    def test_other_month_and_bad_value(self):
+        self.assertEqual(self.api.get("/api/dashboard/summary/?month=2026-10").data["finance"]["fee_income"], 0)
+        bad = self.api.get("/api/dashboard/summary/?month=nonsense")
+        self.assertEqual(bad.status_code, 200)
+        self.assertTrue(bad.data["finance"]["is_current_month"])
