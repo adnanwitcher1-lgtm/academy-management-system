@@ -44,6 +44,8 @@ def build_overview(roster):
         "cnic_or_bform": roster.cnic_or_bform,
         "monthly_fee": roster.monthly_fee,
         "enrolled_on": roster.created_at.date(),
+        "qr_token": roster.qr_token,
+        "photo_url": roster.photo.url if roster.photo else None,
     }
 
     attendance = {"summary": _summary([]), "monthly": [], "records": []}

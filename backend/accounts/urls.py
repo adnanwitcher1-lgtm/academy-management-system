@@ -74,3 +74,11 @@ urlpatterns += [
     path("students/<int:pk>/overview/", StudentOverviewView.as_view(), name="student-overview"),
     path("students/<int:pk>/overview/pdf/", StudentOverviewPdfView.as_view(), name="student-overview-pdf"),
 ]
+
+
+from .views import ResetStudentPasswordsView, StudentPhotoView
+
+urlpatterns += [
+    path("students/manage/reset-passwords/", ResetStudentPasswordsView.as_view(), name="student-reset-passwords"),
+    path("students/manage/<int:pk>/photo/", StudentPhotoView.as_view(), name="student-photo"),
+]

@@ -15,7 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 ACADEMY_NAME = "KEEN EVENING COACHING"
-ADDRESS = "Goal Park, Raheem Garden, Muzaffar colony street # 23"
+ADDRESS = "Al-Abbas Public High School (Main Campus) Street # 27, Main Samanabad Nawabbanwala Road."
 LOGO = Path(settings.BASE_DIR) / "assets" / "keen-logo.png"
 
 INK = colors.HexColor("#21262B")

@@ -107,6 +107,18 @@ const NAV = [
     icon: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z",
   },
   {
+    to: "/attendance/scan",
+    label: "QR Scanner",
+    roles: ["hod", "admin", "staff", "teacher"],
+    icon: "M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2M7 12h10",
+  },
+  {
+    to: "/attendance/cards",
+    label: "QR ID Cards",
+    roles: ["hod", "admin", "staff"],
+    icon: "M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7zM7 11a2 2 0 104 0 2 2 0 00-4 0zM6 16c.5-1.5 1.7-2 3-2s2.5.5 3 2M15 10h3M15 14h3",
+  },
+  {
     to: "/timetable",
     label: "Timetables",
     roles: ["hod", "admin", "staff", "teacher", "student"],

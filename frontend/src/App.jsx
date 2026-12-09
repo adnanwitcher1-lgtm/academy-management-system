@@ -25,6 +25,9 @@ import ClassesSubjects from "./pages/ClassesSubjects";
 import Subjects from "./pages/Subjects";
 import Exams from "./pages/Exams";
 import StudentProfile from "./pages/StudentProfile";
+import StudentRecords from "./pages/StudentRecords";
+import QrScanner from "./pages/QrScanner";
+import QrCards from "./pages/QrCards";
 
 function Protected({ allow, children }) {
   const { isAuthenticated, role } = useAuth();
@@ -61,6 +64,30 @@ export default function App() {
             element={
               <Protected allow={["hod", "admin", "staff"]}>
                 <Students />
+              </Protected>
+            }
+          />
+          <Route
+            path="/hod/students/records"
+            element={
+              <Protected allow={["hod", "admin", "staff"]}>
+                <StudentRecords />
+              </Protected>
+            }
+          />
+          <Route
+            path="/attendance/scan"
+            element={
+              <Protected allow={["hod", "admin", "staff", "teacher"]}>
+                <QrScanner />
+              </Protected>
+            }
+          />
+          <Route
+            path="/attendance/cards"
+            element={
+              <Protected allow={["hod", "admin", "staff"]}>
+                <QrCards />
               </Protected>
             }
           />

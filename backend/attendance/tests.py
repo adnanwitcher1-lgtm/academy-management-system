@@ -88,3 +88,71 @@ class AttendanceTests(TestCase):
         self.assertEqual(s["percent"], 50)
         statuses = {x["date"]: x["status"] for x in r.data["records"]}
         self.assertEqual(statuses["2026-10-20"], "holiday")
+
+
+class QrScanTests(TestCase):
+    def setUp(self):
+        from datetime import datetime
+        from unittest import mock
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        self.admin = make_admin()
+        self.klass = make_class("10th")
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        self.roster = self.ali.student_profile.roster_entry
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+        self.tz = timezone.get_current_timezone()
+        self.at = lambda h, m: timezone.make_aware(datetime(2026, 10, 21, h, m), self.tz)  # a Wednesday
+        self._mock = mock
+        self._override = override_settings
+
+    def scan(self, code, when):
+        with self._mock.patch("attendance.attendance_api._local_now", return_value=when):
+            return self.api.post("/api/attendance/scan/", {"code": code}, format="json")
+
+    def test_scan_marks_present_with_time_and_student_details(self):
+        r = self.scan(self.roster.qr_token, self.at(15, 7))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["status"], "present")
+        self.assertEqual(r.data["time"], "3:07 PM")
+        self.assertEqual(r.data["student"]["name"], "Ali Raza")
+        self.assertEqual(r.data["student"]["class_label"], "10th")
+        entry = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        self.assertEqual(entry.status, "present")
+
+    def test_card_prefix_works_and_second_scan_keeps_first_time(self):
+        self.scan("KEEN:" + self.roster.qr_token, self.at(15, 7))
+        again = self.scan(self.roster.qr_token, self.at(15, 40))
+        self.assertTrue(again.data["already"])
+        self.assertEqual(again.data["time"], "3:07 PM")
+        self.assertEqual(AttendanceEntry.objects.filter(student=self.ali).count(), 1)
+
+    def test_late_only_when_a_cutoff_is_configured(self):
+        self.assertEqual(self.scan(self.roster.qr_token, self.at(15, 40)).data["status"], "present")
+        AttendanceEntry.objects.all().delete()
+        with self._override(ATTENDANCE_LATE_AFTER="15:15"):
+            r = self.scan(self.roster.qr_token, self.at(15, 40))
+        self.assertEqual(r.data["status"], "late")
+        self.assertEqual(r.data["minutes_late"], 25)
+
+    def test_unknown_code_sunday_and_students_are_refused(self):
+        self.assertEqual(self.scan("nonsense", self.at(15, 0)).status_code, 404)
+        from datetime import datetime
+        from django.utils import timezone
+
+        sunday = timezone.make_aware(datetime(2026, 10, 18, 15, 0), self.tz)
+        self.assertEqual(self.scan(self.roster.qr_token, sunday).status_code, 400)
+        pupil = APIClient()
+        pupil.force_authenticate(self.ali)
+        self.assertEqual(pupil.post("/api/attendance/scan/", {"code": self.roster.qr_token}, format="json").status_code, 403)
+
+    def test_todays_scans_list(self):
+        self.scan(self.roster.qr_token, self.at(15, 7))
+        with self._mock.patch("attendance.attendance_api._local_now", return_value=self.at(16, 0)):
+            r = self.api.get("/api/attendance/scans/today/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["count"], 1)
+        self.assertEqual(r.data["results"][0]["time"], "3:07 PM")

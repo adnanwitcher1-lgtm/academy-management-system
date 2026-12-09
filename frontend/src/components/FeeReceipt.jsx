@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { downloadPdf, pdfPaths } from "../lib/api";
 // Change this to your real logo. If it's in src/assets, use:
 //   import logo from "../assets/logo.png";  and set LOGO = logo
@@ -44,6 +45,7 @@ export default function FeeReceipt({ payment, status, onClose }) {
               <div>
                 <h2>KEEN EVENING COACHING</h2>
                 <p>Keep Education Ever Noble</p>
+                <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
               </div>
               <div className="fr-title">
                 <h3>FEE RECEIPT</h3>

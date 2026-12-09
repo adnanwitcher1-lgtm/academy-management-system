@@ -128,7 +128,9 @@ class EnrollStudentRosterSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         password = validated_data.pop("password")
 
-        roster = StudentRoster.objects.create(**validated_data, source=StudentRoster.Source.ADMIN)
+        roster = StudentRoster.objects.create(
+            **validated_data, source=StudentRoster.Source.ADMIN, login_password=password
+        )
 
         username = roster.roll_no.strip().lower()
         base_username, suffix = username, 1
@@ -268,6 +270,8 @@ class TeacherProfileSerializer(serializers.ModelSerializer):
 class StudentRosterManageSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False, allow_blank=True, min_length=8)
     username = serializers.SerializerMethodField(read_only=True)
+    photo_url = serializers.SerializerMethodField(read_only=True)
+    class_label = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = StudentRoster
@@ -275,8 +279,15 @@ class StudentRosterManageSerializer(serializers.ModelSerializer):
             "id", "roll_no", "full_name", "father_name", "class_name", "section", "school_class",
             "date_of_birth", "cnic_or_bform", "phone_number", "monthly_fee", "activation_code",
             "source", "is_claimed", "created_at", "password", "username",
+            "login_password", "qr_token", "photo_url", "class_label",
         ]
-        read_only_fields = ["source", "is_claimed", "created_at"]
+        read_only_fields = ["source", "is_claimed", "created_at", "login_password", "qr_token"]
+
+    def get_photo_url(self, obj):
+        return obj.photo.url if obj.photo else None
+
+    def get_class_label(self, obj):
+        return str(obj.school_class) if obj.school_class_id else obj.class_name
 
     def get_username(self, obj):
         account = getattr(obj, "student_account", None)
@@ -295,6 +306,8 @@ class StudentRosterManageSerializer(serializers.ModelSerializer):
         instance.save()
 
         if password:
+            instance.login_password = password
+            instance.save(update_fields=["login_password"])
             account = getattr(instance, "student_account", None)
             if account:
                 account.user.set_password(password)

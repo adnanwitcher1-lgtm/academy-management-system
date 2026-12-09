@@ -19,3 +19,9 @@ urlpatterns += [path("api/dashboard/summary/", DashboardSummaryView.as_view()),
     path('api/notifications/', include('notifications.urls')),
     path('api/profiles/', include('profiles.urls')),
 ]
+
+from django.conf import settings
+from django.conf.urls.static import static
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

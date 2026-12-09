@@ -93,6 +93,23 @@ export class ApiError extends Error {
   }
 }
 
+// Address of a file the server stores (student photos): the server sends "/media/...", we add the site's base.
+export const mediaUrl = (path) => (path ? (/^https?:/.test(path) ? path : `${BASE_URL}${path}`) : "");
+
+// Send a form with a file (the normal request() only sends JSON).
+async function uploadForm(path, formData, retry = true) {
+  const session = loadSession();
+  const headers = session?.access ? { Authorization: `Bearer ${session.access}` } : {};
+  const response = await fetch(`${BASE_URL}${path}`, { method: "POST", headers, body: formData });
+  if (response.status === 401 && retry && session?.refresh && (await refreshAccess(session.refresh))) {
+    return uploadForm(path, formData, false);
+  }
+  const text = await response.text();
+  const data = text ? safeParse(text) : null;
+  if (!response.ok) throw new ApiError(readError(data) || `Upload failed (${response.status}).`, response.status, data);
+  return data;
+}
+
 export const api = {
   login: (username, password) =>
     request("/api/auth/login/", { method: "POST", body: { username, password }, auth: false }),
@@ -268,6 +285,27 @@ export const api = {
   createHoliday: (payload) =>
     request("/api/attendance/holidays/", { method: "POST", body: payload }),
   deleteHoliday: (id) => request(`/api/attendance/holidays/${id}/`, { method: "DELETE" }),
+
+  // ---- Marks for a whole class at once ----
+  marksClassSheet: (exam, subject) =>
+    request(`/api/exams/marks/class-sheet/?exam=${exam}&subject=${subject}`),
+  saveMarksBulk: (payload) => request("/api/exams/marks/bulk/", { method: "POST", body: payload }),
+
+  // ---- Record list passwords and student photos ----
+  resetStudentPasswords: (payload) =>
+    request("/api/auth/students/manage/reset-passwords/", { method: "POST", body: payload }),
+  uploadStudentPhoto: (rosterId, blob, name = "photo.jpg") => {
+    const form = new FormData();
+    form.append("photo", blob, name);
+    return uploadForm(`/api/auth/students/manage/${rosterId}/photo/`, form);
+  },
+  deleteStudentPhoto: (rosterId) =>
+    request(`/api/auth/students/manage/${rosterId}/photo/`, { method: "DELETE" }),
+
+  // ---- QR attendance ----
+  attendanceScan: (code) => request("/api/attendance/scan/", { method: "POST", body: { code } }),
+  attendanceScansToday: (schoolClass) =>
+    request("/api/attendance/scans/today/" + (schoolClass ? `?school_class=${schoolClass}` : "")),
 
   // ---- Student profile (one student's whole record) ----
   studentOverview: (rosterId) => request(`/api/auth/students/${rosterId}/overview/`),

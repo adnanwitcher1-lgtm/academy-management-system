@@ -237,3 +237,87 @@ class ResetTeacherPasswordView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+# ---------------------------------------------------------------------------
+# Record list passwords and student photos (admin only)
+# ---------------------------------------------------------------------------
+import secrets as _secrets
+
+from rest_framework.parsers import FormParser, MultiPartParser
+
+_PASSWORD_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no look-alikes (0/O, 1/l/I)
+
+
+def _new_password():
+    return "".join(_secrets.choice(_PASSWORD_ALPHABET) for _ in range(8))
+
+
+class ResetStudentPasswordsView(APIView):
+    """Give students a new login password and remember it for the record list.
+
+    Body: {"ids": [roster ids]}  or  {"school_class": id}  (blank = every student)
+          "only_missing": true (default) skips students whose password is already on file, so nobody who can log
+          in today is locked out by accident."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        from django.db import transaction
+
+        qs = StudentRoster.objects.select_related("student_account__user", "school_class").filter(is_claimed=True)
+        ids = request.data.get("ids")
+        if isinstance(ids, list) and ids:
+            qs = qs.filter(pk__in=ids)
+        elif str(request.data.get("school_class") or "").isdigit():
+            qs = qs.filter(school_class_id=int(request.data["school_class"]))
+        if request.data.get("only_missing", True):
+            qs = qs.filter(login_password="")
+        done = []
+        with transaction.atomic():
+            for roster in qs.order_by("roll_no"):
+                account = getattr(roster, "student_account", None)
+                if not account:
+                    continue
+                password = _new_password()
+                account.user.set_password(password)
+                account.user.must_change_password = False
+                account.user.save(update_fields=["password", "must_change_password"])
+                roster.login_password = password
+                roster.save(update_fields=["login_password"])
+                done.append({"id": roster.id, "username": account.user.username, "password": password})
+        return Response({"count": len(done), "students": done})
+
+
+class StudentPhotoView(APIView):
+    """POST a picture (multipart field "photo", from an upload or the camera) / DELETE to remove it."""
+
+    permission_classes = [IsAdmin]
+    parser_classes = [MultiPartParser, FormParser]
+    MAX_BYTES = 3 * 1024 * 1024
+
+    def post(self, request, pk):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.forms import ImageField as FormImageField
+
+        roster = get_object_or_404(StudentRoster, pk=pk)
+        upload = request.FILES.get("photo")
+        if not upload:
+            return Response({"detail": "Choose a picture first."}, status=400)
+        if upload.size > self.MAX_BYTES:
+            return Response({"detail": "The picture is too big. Use one under 3 MB."}, status=400)
+        try:
+            FormImageField().clean(upload)  # makes sure it really is an image
+        except DjangoValidationError:
+            return Response({"detail": "That file is not a picture."}, status=400)
+        upload.seek(0)
+        if roster.photo:
+            roster.photo.delete(save=False)
+        roster.photo.save(f"{roster.pk}.jpg" if upload.content_type == "image/jpeg" else upload.name, upload, save=True)
+        return Response({"photo_url": roster.photo.url})
+
+    def delete(self, request, pk):
+        roster = get_object_or_404(StudentRoster, pk=pk)
+        if roster.photo:
+            roster.photo.delete(save=True)
+        return Response(status=204)

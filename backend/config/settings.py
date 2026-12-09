@@ -197,3 +197,7 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+# Scanning a student's QR card marks them "late" if it happens after this time (HH:MM, academy local time).
+# Leave empty to never mark anyone late automatically: every scan is "present" with the arrival time recorded.
+ATTENDANCE_LATE_AFTER = os.environ.get("ATTENDANCE_LATE_AFTER", "").strip()

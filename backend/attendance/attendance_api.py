@@ -529,3 +529,133 @@ class HolidayDetailView(APIView):
         if not holiday_title(day):  # still closed if it is a Sunday
             clear_holiday_rows(day)
         return Response(status=204)
+
+
+
+# ---------------------------------------------------------------------------
+# QR attendance: a student scans their card, arrival is recorded with the time
+# ---------------------------------------------------------------------------
+from datetime import datetime as _dt
+
+from django.conf import settings as _settings
+
+from accounts.models import StudentRoster
+
+QR_PREFIX = "KEEN:"
+
+
+def _local_now():
+    return timezone.localtime(timezone.now())
+
+
+def _fmt_time(value):
+    return timezone.localtime(value).strftime("%I:%M %p").lstrip("0")
+
+
+def _late_cutoff():
+    raw = getattr(_settings, "ATTENDANCE_LATE_AFTER", "")
+    try:
+        hh, mm = (int(x) for x in raw.split(":"))
+        return _dt(2000, 1, 1, hh, mm).time()
+    except (ValueError, AttributeError):
+        return None
+
+
+def _scan_person(roster, user):
+    return {
+        "id": user.id,
+        "roster_id": roster.id,
+        "name": roster.full_name or _name(user),
+        "father_name": roster.father_name,
+        "roll_no": roster.roll_no,
+        "class_label": str(roster.school_class) if roster.school_class_id else roster.class_name,
+        "photo_url": roster.photo.url if roster.photo else None,
+    }
+
+
+class AttendanceScanView(APIView):
+    """POST {"code": "<text read from the QR card>"}. Marks that student present (or late) for today.
+
+    Scanning the same card again does not change the first arrival time."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        if request.user.role not in ("admin", "teacher", "hod", "staff"):
+            return _deny("Only staff can scan attendance.")
+        code = str(request.data.get("code") or "").strip()
+        if code.upper().startswith(QR_PREFIX):
+            code = code[len(QR_PREFIX):]
+        roster = (
+            StudentRoster.objects.select_related("school_class", "student_account__user").filter(qr_token=code).first()
+            if code else None
+        )
+        account = getattr(roster, "student_account", None) if roster else None
+        if not roster or not account:
+            return Response({"ok": False, "detail": "This QR code is not recognised."}, status=404)
+        user = account.user
+        if not user.is_active:
+            return Response({"ok": False, "detail": "This student's account is not active."}, status=400)
+        if not roster.school_class_id:
+            return Response({"ok": False, "detail": f"{roster.full_name} has no class set."}, status=400)
+        if request.user.role == "teacher" and not _can_use_class(request.user, roster.school_class_id):
+            return Response({"ok": False, "detail": "This student is not in one of your classes."}, status=403)
+
+        now = _local_now()
+        today = now.date()
+        person = _scan_person(roster, user)
+        closed = holiday_title(today)
+        if closed:
+            return Response({"ok": False, "detail": f"Today is a holiday ({closed}).", "student": person}, status=400)
+
+        existing = AttendanceEntry.objects.filter(student=user, date=today).first()
+        if existing and existing.status in ("present", "late"):
+            return Response({
+                "ok": True, "already": True, "status": existing.status,
+                "time": _fmt_time(existing.marked_at), "student": person,
+            })
+
+        cutoff = _late_cutoff()
+        status_value = "late" if cutoff and now.time() > cutoff else "present"
+        entry, _created = AttendanceEntry.objects.update_or_create(
+            student=user, date=today,
+            defaults={
+                "school_class": roster.school_class, "status": status_value,
+                "note": "QR scan", "marked_at": now, "marked_by": request.user,
+            },
+        )
+        late_by = None
+        if status_value == "late" and cutoff:
+            late_by = int((now - now.replace(hour=cutoff.hour, minute=cutoff.minute, second=0, microsecond=0)).total_seconds() // 60)
+        return Response({
+            "ok": True, "already": False, "status": entry.status,
+            "time": _fmt_time(entry.marked_at), "minutes_late": late_by, "student": person,
+        })
+
+
+class AttendanceScansTodayView(APIView):
+    """Today's arrivals recorded by QR scan, newest first. Optional ?school_class=ID."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in ("admin", "teacher", "hod", "staff"):
+            return _deny("Only staff can see scans.")
+        today = _local_now().date()
+        qs = AttendanceEntry.objects.select_related(
+            "student__student_profile__roster_entry__school_class"
+        ).filter(date=today, status__in=["present", "late"], note="QR scan")
+        raw = request.query_params.get("school_class")
+        if str(raw or "").isdigit():
+            qs = qs.filter(school_class_id=int(raw))
+        if request.user.role == "teacher":
+            qs = qs.filter(school_class_id__in=_teacher_class_ids(request.user))
+        rows = []
+        for e in qs.order_by("-marked_at")[:60]:
+            profile = getattr(e.student, "student_profile", None)
+            roster = getattr(profile, "roster_entry", None) if profile else None
+            if not roster:
+                continue
+            person = _scan_person(roster, e.student)
+            rows.append({**person, "status": e.status, "time": _fmt_time(e.marked_at)})
+        return Response({"date": today.isoformat(), "count": len(rows), "results": rows})

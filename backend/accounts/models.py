@@ -1,5 +1,12 @@
+import secrets
+
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+
+
+def new_qr_token():
+    """The secret inside a student's attendance QR code. Long and random, so it cannot be guessed."""
+    return secrets.token_urlsafe(12)
 
 
 class User(AbstractUser):
@@ -35,6 +42,12 @@ class StudentRoster(models.Model):
     # This student's own monthly fee. Empty = use the fee set for their class.
     monthly_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     activation_code = models.CharField(max_length=10, blank=True)
+    # The login password the admin gave this student, kept so it can be printed on the record list.
+    # Only the admin ever sees it. Empty when the student chose their own password at signup.
+    login_password = models.CharField(max_length=64, blank=True)
+    # What the student's attendance QR code contains.
+    qr_token = models.CharField(max_length=32, unique=True, default=new_qr_token, editable=False)
+    photo = models.ImageField(upload_to="student_photos/", null=True, blank=True)
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.ADMIN)
     is_claimed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)

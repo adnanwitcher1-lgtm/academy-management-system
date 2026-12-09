@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { api, loadSession } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { AppShell } from "../components/ui";
@@ -426,6 +427,7 @@ function ClassSheet() {
           <article className="at-print">
             <header>
               <h1>KEEN EVENING COACHING</h1>
+              <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
               <p>Class attendance sheet</p>
             </header>
             <dl className="at-print-meta">

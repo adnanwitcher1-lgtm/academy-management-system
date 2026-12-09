@@ -142,3 +142,100 @@ class StudentDeleteTests(TestCase):
         self.assertFalse(User.objects.filter(pk=student.pk).exists())
         self.assertFalse(StudentRoster.objects.filter(pk=roster_id).exists())
         self.assertFalse(FeePayment.objects.filter(student_id=student.pk).exists())
+
+
+class RecordListTests(TestCase):
+    """Passwords on the record list, QR tokens and student photos."""
+
+    def setUp(self):
+        import tempfile
+
+        from django.test import override_settings
+
+        from accounts.factories import make_admin, make_class, make_student
+        from rest_framework.test import APIClient
+
+        self._media = tempfile.TemporaryDirectory()
+        self._ov = override_settings(MEDIA_ROOT=self._media.name)
+        self._ov.enable()
+        self.addCleanup(self._ov.disable)
+        self.addCleanup(self._media.cleanup)
+        self.admin = make_admin()
+        self.klass = make_class("10th")
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        self.sana = make_student("R002", "Sana Bibi", klass=self.klass)
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_every_student_has_a_different_qr_token(self):
+        from accounts.models import StudentRoster
+
+        tokens = list(StudentRoster.objects.values_list("qr_token", flat=True))
+        self.assertEqual(len(set(tokens)), 2)
+        self.assertTrue(all(len(t) >= 12 for t in tokens))
+
+    def test_enrolling_keeps_the_password_for_the_record_list(self):
+        r = self.api.post(
+            "/api/auth/students/roster/enroll/",
+            {"roll_no": "R050", "full_name": "New Kid", "father_name": "Papa", "class_name": "10th",
+             "school_class": self.klass.id, "password": "Secret123"},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        rows = self.api.get("/api/auth/students/manage/").data
+        rows = rows["results"] if isinstance(rows, dict) else rows
+        new = next(x for x in rows if x["roll_no"] == "R050")
+        self.assertEqual(new["login_password"], "Secret123")
+        self.assertEqual(new["username"], "r050")
+        self.assertEqual(new["class_label"], "10th")
+        self.assertTrue(new["qr_token"])
+
+    def test_changing_a_password_updates_the_list_and_the_login(self):
+        roster = self.ali.student_profile.roster_entry
+        self.api.patch(f"/api/auth/students/manage/{roster.id}/", {"password": "Another123"}, format="json")
+        roster.refresh_from_db()
+        self.ali.refresh_from_db()
+        self.assertEqual(roster.login_password, "Another123")
+        self.assertTrue(self.ali.check_password("Another123"))
+
+    def test_reset_only_touches_students_without_a_stored_password(self):
+        roster = self.ali.student_profile.roster_entry
+        roster.login_password = "Keep1234"
+        roster.save()
+        r = self.api.post("/api/auth/students/manage/reset-passwords/", {"school_class": self.klass.id}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["count"], 1)
+        self.assertEqual(r.data["students"][0]["username"], "r002")
+        pw = r.data["students"][0]["password"]
+        self.assertEqual(len(pw), 8)
+        self.sana.refresh_from_db()
+        self.assertTrue(self.sana.check_password(pw))
+        self.ali.refresh_from_db()
+        self.assertTrue(self.ali.check_password("Pass12345!"))  # untouched
+
+    def test_students_cannot_see_passwords_or_reset_them(self):
+        from rest_framework.test import APIClient
+
+        pupil = APIClient()
+        pupil.force_authenticate(self.ali)
+        self.assertEqual(pupil.get("/api/auth/students/manage/").status_code, 403)
+        self.assertEqual(pupil.post("/api/auth/students/manage/reset-passwords/", {}, format="json").status_code, 403)
+
+    def test_photo_upload_replace_and_delete(self):
+        from io import BytesIO
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (40, 40), "red").save(buf, "JPEG")
+        roster = self.ali.student_profile.roster_entry
+        url = f"/api/auth/students/manage/{roster.id}/photo/"
+        r = self.api.post(url, {"photo": SimpleUploadedFile("cam.jpg", buf.getvalue(), content_type="image/jpeg")}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.data["photo_url"].startswith("/media/student_photos/"))
+        bad = self.api.post(url, {"photo": SimpleUploadedFile("x.jpg", b"not an image", content_type="image/jpeg")}, format="multipart")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.api.delete(url).status_code, 204)
+        roster.refresh_from_db()
+        self.assertFalse(roster.photo)

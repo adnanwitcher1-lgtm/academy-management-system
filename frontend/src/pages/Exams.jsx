@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { api, downloadPdf, pdfPaths } from "../lib/api";
 import {
   AddButton,
@@ -166,6 +167,7 @@ function StudentResultSheet({ student, exam, subjects, onClose, initialView = "a
         <article className="rs-sheet">
           <header className="rs-head">
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}><img src="/keen-logo.png" alt="KEEN EVENING COACHING logo" style={{ height: 56, width: "auto", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }} /><h1>KEEN EVENING COACHING</h1></div>
+            <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
             <p>{view === "all" ? "Student Report Card" : view + " Result"}</p>
           </header>
 
@@ -256,19 +258,43 @@ function StudentResultSheet({ student, exam, subjects, onClose, initialView = "a
 }
 
 function FullStudentReportCard({ student, onClose }) {
-  const rows = [...(student?.rows || [])].sort((a, b) => {
-    const da = String(a.date || a.exam_date || "");
-    const db = String(b.date || b.exam_date || "");
-    return da.localeCompare(db) || String(a.subject_name || "").localeCompare(String(b.subject_name || ""));
-  });
+  // Every test this student has marks in, oldest first. The admin picks which ones go on the card.
+  const allExams = [];
+  for (const r of student?.rows || []) {
+    if (!allExams.some((x) => String(x.id) === String(r.exam_id))) {
+      allExams.push({ id: r.exam_id, name: r.exam_name || "Exam " + r.exam_id, date: r.exam_date || r.date || "" });
+    }
+  }
+  allExams.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.name).localeCompare(String(b.name)));
+  const [picked, setPicked] = useState(() => allExams.map((x) => String(x.id)));
+  useEffect(() => {
+    setPicked(allExams.map((x) => String(x.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [student?.student_id]);
+  const toggle = (id) =>
+    setPicked((list) => (list.includes(String(id)) ? list.filter((x) => x !== String(id)) : [...list, String(id)]));
+
+  const chosenExams = allExams.filter((x) => picked.includes(String(x.id)));
+  const rows = [...(student?.rows || [])]
+    .filter((r) => picked.includes(String(r.exam_id)))
+    .sort((a, b) => {
+      const da = String(a.exam_date || a.date || "");
+      const db = String(b.exam_date || b.date || "");
+      return da.localeCompare(db) || String(a.exam_name || "").localeCompare(String(b.exam_name || "")) || String(a.subject_name || "").localeCompare(String(b.subject_name || ""));
+    });
 
   const totalObt = rows.reduce((sum, r) => sum + Number(r.obtained_marks || 0), 0);
   const totalMax = rows.reduce((sum, r) => sum + Number(r.total_marks || 0), 0);
   const percentage = totalMax > 0 ? Math.round((totalObt / totalMax) * 10000) / 100 : 0;
-  const examsInCard = [];
-  for (const r of student?.rows || []) {
-    if (r.exam_id && !examsInCard.some((x) => x.id === r.exam_id)) examsInCard.push({ id: r.exam_id, name: r.exam_name || "Exam " + r.exam_id });
-  }
+  const examsInCard = chosenExams;
+  const single = chosenExams.length === 1;
+  const reportTitle = single ? chosenExams[0].name + " - Result Card" : chosenExams.length > 1 ? "Combined Result Card" : "Result Card";
+  const grouped = chosenExams.map((x) => {
+    const items = rows.filter((r) => String(r.exam_id) === String(x.id));
+    const obt = items.reduce((sum, r) => sum + Number(r.obtained_marks || 0), 0);
+    const max = items.reduce((sum, r) => sum + Number(r.total_marks || 0), 0);
+    return { exam: x, items, obt, max, pct: max > 0 ? Math.round((obt / max) * 10000) / 100 : 0 };
+  });
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-6 print:static print:bg-white print:p-0">
@@ -280,16 +306,43 @@ function FullStudentReportCard({ student, onClose }) {
             Close
           </Button>
           <Button onClick={() => window.print()} className="px-4 py-2 text-sm">
-            Print Full Report Card
+            {single ? "Print this result card" : "Print result card"}
           </Button>
         </div>
 
-        {examsInCard.length > 0 && (
-          <div className="mb-4 flex flex-wrap items-center justify-end gap-2 print:hidden">
-            <span className="text-xs font-bold text-white">Result card (PDF):</span>
-            {examsInCard.map((x) => (
-              <ResultCardButton key={x.id} examId={x.id} studentId={student.student_id} rollNo={student.roll_no} label={x.name} />
-            ))}
+        {allExams.length > 0 && (
+          <div className="mb-4 rounded-xl bg-white p-4 shadow print:hidden">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-bold text-keen-charcoal">Which tests should be on this card?</p>
+              <div className="flex gap-3 text-xs font-bold">
+                <button type="button" className="text-[#0A8F94] hover:underline" onClick={() => setPicked(allExams.map((x) => String(x.id)))}>Select all</button>
+                <button type="button" className="text-slate-500 hover:underline" onClick={() => setPicked([])}>Clear</button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {allExams.map((x) => {
+                const on = picked.includes(String(x.id));
+                return (
+                  <label
+                    key={x.id}
+                    className={"flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-semibold " + (on ? "border-[#0A8F94] bg-[#E3FAFB] text-[#0A8F94]" : "border-keen-border bg-white text-keen-muted")}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => toggle(x.id)} />
+                    {x.name}
+                    {x.date ? <span className="text-[11px] font-normal opacity-70">{prettyDate(x.date)}</span> : null}
+                  </label>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-xs text-keen-muted">
+              One test gives that test's own card. Several tests give one card with each test shown separately and the total marks and percentage of all of them together.
+            </p>
+            {single && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-keen-muted">PDF of this card:</span>
+                <ResultCardButton examId={chosenExams[0].id} studentId={student.student_id} rollNo={student.roll_no} label={chosenExams[0].name} />
+              </div>
+            )}
           </div>
         )}
 
@@ -299,7 +352,8 @@ function FullStudentReportCard({ student, onClose }) {
               <img src="/keen-logo.png" alt="KEEN EVENING COACHING logo" style={{ height: 56, width: "auto", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }} />
               <h1>KEEN EVENING COACHING</h1>
             </div>
-            <p>Student Full Report Card</p>
+            <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
+            <p>{reportTitle}</p>
           </header>
 
           <section className="rs-info">
@@ -313,7 +367,7 @@ function FullStudentReportCard({ student, onClose }) {
             </div>
             <div>
               <span>Report</span>
-              <strong>All Exams & Subjects</strong>
+              <strong>{chosenExams.length ? chosenExams.map((x) => x.name).join(", ") : "No test selected"}</strong>
             </div>
           </section>
 
@@ -330,25 +384,45 @@ function FullStudentReportCard({ student, onClose }) {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center" }}>
-                    No marks found for this student.
+                  <td colSpan={5} style={{ textAlign: "center" }}>
+                    {chosenExams.length === 0 ? "Select at least one test above." : "No marks found for this student."}
                   </td>
                 </tr>
               ) : (
-                rows.map((row, index) => {
-                  const p = Number(row.total_marks) > 0 ? (Number(row.obtained_marks) / Number(row.total_marks)) * 100 : 0;
-                  return (
-                    <tr key={`${row.exam_id || "exam"}-${row.subject_name}-${index}`}>
-                      <td>{row.subject_name || "-"}</td>
-                      <td className="num">{fmt(row.obtained_marks)}</td>
-                      <td className="num">{fmt(row.total_marks)}</td>
-                      <td className="num">{p.toFixed(1)}%</td>
-                      <td className="num">
-                        <span className="rs-pill">{gradeFor(p)}</span>
-                      </td>
-                    </tr>
-                  );
-                })
+                grouped.map((g) => (
+                  <Fragment key={g.exam.id}>
+                    {!single && (
+                      <tr>
+                        <td colSpan={5} style={{ fontWeight: 800, background: "#E3FAFB" }}>
+                          {g.exam.name}{g.exam.date ? " - " + prettyDate(g.exam.date) : ""}
+                        </td>
+                      </tr>
+                    )}
+                    {g.items.map((row, index) => {
+                      const p = Number(row.total_marks) > 0 ? (Number(row.obtained_marks) / Number(row.total_marks)) * 100 : 0;
+                      return (
+                        <tr key={`${g.exam.id}-${row.subject_name}-${index}`}>
+                          <td>{row.subject_name || "-"}</td>
+                          <td className="num">{fmt(row.obtained_marks)}</td>
+                          <td className="num">{fmt(row.total_marks)}</td>
+                          <td className="num">{p.toFixed(1)}%</td>
+                          <td className="num">
+                            <span className="rs-pill">{gradeFor(p)}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {!single && (
+                      <tr style={{ fontWeight: 700 }}>
+                        <td>{g.exam.name} total</td>
+                        <td className="num">{fmt(g.obt)}</td>
+                        <td className="num">{fmt(g.max)}</td>
+                        <td className="num">{g.pct}%</td>
+                        <td className="num"><span className="rs-pill">{gradeFor(g.pct)}</span></td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))
               )}
             </tbody>
           </table>
@@ -359,7 +433,7 @@ function FullStudentReportCard({ student, onClose }) {
               <strong>{fmt(totalObt)} / {fmt(totalMax)}</strong>
             </div>
             <div>
-              <span>Overall Percentage</span>
+              <span>{single ? "Percentage" : "Overall Percentage"}</span>
               <strong>{percentage}%</strong>
             </div>
             <div>
@@ -428,6 +502,15 @@ export default function Exams() {
   const [markBusy, setMarkBusy] = useState(false);
   const [markError, setMarkError] = useState("");
   const [markExistingId, setMarkExistingId] = useState(null);
+
+  // ---- Marks for a whole class at once ----
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkForm, setBulkForm] = useState({ exam: "", subject: "", total_marks: "100", date: "" });
+  const [bulkStudents, setBulkStudents] = useState([]);
+  const [bulkValues, setBulkValues] = useState({});
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -825,6 +908,86 @@ export default function Exams() {
     }
   }
 
+  async function openBulk() {
+    setBulkError("");
+    setBulkStudents([]);
+    setBulkValues({});
+    setBulkForm({ exam: resultsExamId ? String(resultsExamId) : "", subject: "", total_marks: "100", date: "" });
+    setBulkOpen(true);
+    try {
+      if (markSubjects.length === 0) setMarkSubjects(asList(await api.listSubjects()));
+    } catch (err) {
+      setBulkError(err.message);
+    }
+  }
+
+  async function loadBulkSheet(exam, subject) {
+    setBulkStudents([]);
+    setBulkValues({});
+    if (!exam || !subject) return;
+    setBulkLoading(true);
+    setBulkError("");
+    try {
+      const sheet = await api.marksClassSheet(exam, subject);
+      setBulkStudents(sheet.students || []);
+      setBulkValues(
+        Object.fromEntries((sheet.students || []).map((st) => [st.student, st.obtained_marks == null ? "" : String(st.obtained_marks)]))
+      );
+      setBulkForm((f) => ({ ...f, total_marks: String(sheet.total_marks ?? 100), date: sheet.date || f.date }));
+    } catch (err) {
+      setBulkError(err.message);
+    } finally {
+      setBulkLoading(false);
+    }
+  }
+
+  function changeBulk(key, value) {
+    const next = { ...bulkForm, [key]: value };
+    setBulkForm(next);
+    if (key === "exam" || key === "subject") loadBulkSheet(next.exam, next.subject);
+  }
+
+  const bulkTotal = Number(bulkForm.total_marks);
+  const bulkBad = (v) => v !== "" && (Number.isNaN(Number(v)) || Number(v) < 0 || Number(v) > bulkTotal);
+  const bulkFilled = bulkStudents.filter((st) => bulkValues[st.student] !== "" && bulkValues[st.student] != null).length;
+  const bulkAnyBad = bulkStudents.some((st) => bulkBad(bulkValues[st.student] ?? ""));
+  const bulkReady = bulkForm.exam && bulkForm.subject && bulkTotal > 0 && bulkFilled > 0 && !bulkAnyBad;
+
+  // Enter moves to the next student's box, so a whole class can be typed without the mouse.
+  function bulkKey(e, index) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const next = document.querySelector(`[data-bulk-row="${index + 1}"]`);
+    if (next) next.focus();
+  }
+
+  async function submitBulk() {
+    if (!bulkReady || bulkBusy) return;
+    setBulkBusy(true);
+    setBulkError("");
+    try {
+      const res = await api.saveMarksBulk({
+        exam: Number(bulkForm.exam),
+        subject: Number(bulkForm.subject),
+        total_marks: bulkTotal,
+        date: bulkForm.date || null,
+        entries: bulkStudents.map((st) => ({ student: st.student, obtained_marks: bulkValues[st.student] ?? "" })),
+      });
+      setBulkOpen(false);
+      setNotice(`Saved marks for ${res.saved} student${res.saved === 1 ? "" : "s"}.`);
+      if (String(bulkForm.exam) === String(resultsExamId)) {
+        setResults(asList(await api.getExamResults(resultsExamId)));
+      } else {
+        setResultsExamId(bulkForm.exam);
+      }
+      load();
+    } catch (err) {
+      setBulkError(err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   const count = items.length;
   const resultsExam = items.find((x) => String(x.id) === String(resultsExamId));
   const { subjects, rows } = useMemo(() => pivotSubjects(results), [results]);
@@ -974,6 +1137,11 @@ export default function Exams() {
             <ModeTab active={resultsMode === "exam"} onClick={() => switchMode("exam")}>By exam</ModeTab>
             <ModeTab active={resultsMode === "class"} onClick={() => switchMode("class")}>By class</ModeTab>
             <ModeTab active={resultsMode === "student"} onClick={() => switchMode("student")}>By student</ModeTab>
+            <div className="ml-auto pb-1.5">
+              <Button onClick={openBulk} className="px-4 py-2 text-sm font-bold">
+                + Enter marks for whole class
+              </Button>
+            </div>
           </div>
 
           {resultsMode === "student" ? (
@@ -1256,6 +1424,108 @@ export default function Exams() {
           onClose={() => setSheetStudent(null)}
         />
       )}
+
+      <Modal
+        wide
+        open={bulkOpen}
+        title="Enter marks for a whole class"
+        subtitle="Pick the test and the subject, then type every student's marks in one go. Press Enter to jump to the next student."
+        onClose={() => setBulkOpen(false)}
+        footer={
+          <>
+            <span className="mr-auto self-center text-sm text-keen-muted">
+              {bulkStudents.length ? `${bulkFilled} of ${bulkStudents.length} filled` : ""}
+            </span>
+            <Button variant="quiet" onClick={() => setBulkOpen(false)} className="px-4 py-2.5 text-sm">
+              Cancel
+            </Button>
+            <Button onClick={submitBulk} disabled={!bulkReady || bulkBusy} className="px-4 py-2.5 text-sm">
+              {bulkBusy ? "Saving..." : "Save all marks"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormItem label="Test / exam" required>
+              <select className={INPUT_CLS} value={bulkForm.exam} onChange={(e) => changeBulk("exam", e.target.value)}>
+                <option value="">Select a test</option>
+                {items.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} ({prettyDate(x.date)})
+                  </option>
+                ))}
+              </select>
+            </FormItem>
+            <FormItem label="Subject (this also picks the class)" required>
+              <select className={INPUT_CLS} value={bulkForm.subject} onChange={(e) => changeBulk("subject", e.target.value)}>
+                <option value="">Select a subject</option>
+                {markSubjects.map((sb) => (
+                  <option key={sb.id} value={sb.id}>
+                    {sb.name}
+                    {sb.school_class_name ? " - " + sb.school_class_name : ""}
+                  </option>
+                ))}
+              </select>
+            </FormItem>
+            <FormItem label="Total marks" required>
+              <input type="number" min="1" className={INPUT_CLS} value={bulkForm.total_marks} onChange={(e) => changeBulk("total_marks", e.target.value)} />
+            </FormItem>
+            <FormItem label="Date (optional)" hint="Leave blank to use the exam date.">
+              <input type="date" className={INPUT_CLS} value={bulkForm.date || ""} onChange={(e) => changeBulk("date", e.target.value)} />
+            </FormItem>
+          </div>
+
+          {bulkLoading ? (
+            <p className="py-6 text-center text-sm font-medium text-keen-muted">Loading the class...</p>
+          ) : bulkForm.exam && bulkForm.subject && bulkStudents.length === 0 ? (
+            <p className="py-6 text-center text-sm font-medium text-keen-muted">There are no students in this subject's class yet.</p>
+          ) : bulkStudents.length > 0 ? (
+            <div className="overflow-hidden rounded-xl border border-keen-border">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-bold uppercase tracking-wide text-keen-muted">
+                  <tr>
+                    <th className="px-3 py-2">#</th>
+                    <th className="px-3 py-2">Roll no</th>
+                    <th className="px-3 py-2">Student</th>
+                    <th className="px-3 py-2 text-right">Marks out of {bulkForm.total_marks || "-"}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-keen-border">
+                  {bulkStudents.map((st, i) => {
+                    const v = bulkValues[st.student] ?? "";
+                    return (
+                      <tr key={st.student}>
+                        <td className="px-3 py-1.5 text-keen-muted">{i + 1}</td>
+                        <td className="px-3 py-1.5 font-mono text-keen-muted">{st.roll_no}</td>
+                        <td className="px-3 py-1.5 font-semibold text-keen-charcoal">
+                          {st.name}
+                          {st.father_name ? <span className="block text-xs font-normal text-keen-muted">{st.father_name}</span> : null}
+                        </td>
+                        <td className="px-3 py-1.5 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            data-bulk-row={i}
+                            value={v}
+                            onChange={(e) => setBulkValues((m) => ({ ...m, [st.student]: e.target.value }))}
+                            onKeyDown={(e) => bulkKey(e, i)}
+                            placeholder="-"
+                            className={"w-24 rounded-lg border px-2 py-1.5 text-right " + (bulkBad(v) ? "border-red-400 bg-red-50" : "border-keen-border bg-slate-50")}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <p className="text-xs text-keen-muted">A student left blank is skipped, and a mark already saved stays as it is. Typing a new number replaces the old one.</p>
+          <Notice>{bulkError}</Notice>
+        </div>
+      </Modal>
 
       <Modal
         open={markOpen}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, downloadPdf, pdfPaths } from "../lib/api";
+import { api, downloadPdf, mediaUrl, pdfPaths } from "../lib/api";
+import QrImage from "../components/QrImage";
 import { AppShell, Button, Notice, Panel } from "../components/ui";
 
 /* One student's whole record in one place: details, attendance, fees and results.
@@ -176,8 +177,28 @@ export default function StudentProfile({ self = false }) {
       <div className="space-y-5">
         <Notice>{error}</Notice>
 
-        <div className="rounded-2xl border border-keen-border bg-white p-5 shadow-sm">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="flex flex-col gap-5 rounded-2xl border border-keen-border bg-white p-5 shadow-sm sm:flex-row">
+          <div className="flex shrink-0 items-start gap-4 sm:flex-col sm:items-center">
+            {s.photo_url ? (
+              <img src={mediaUrl(s.photo_url)} alt="" className="h-28 w-24 rounded-xl border border-keen-border object-cover" />
+            ) : (
+              <div className="flex h-28 w-24 items-center justify-center rounded-xl bg-slate-100 text-2xl font-extrabold text-slate-400">
+                {(s.full_name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}
+              </div>
+            )}
+            {s.qr_token && (
+              <div className="text-center">
+                <QrImage token={s.qr_token} size={96} />
+                <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-keen-muted">Attendance QR</p>
+                {!self && (
+                  <Link to={`/attendance/cards?student=${s.roster_id}`} className="text-[11px] font-bold text-keen-cyanDark hover:underline">
+                    Print ID card
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-4">
             <Detail label="Name" value={s.full_name} />
             <Detail label="Father name" value={s.father_name} />
             <Detail label="Roll no" value={s.roll_no} />

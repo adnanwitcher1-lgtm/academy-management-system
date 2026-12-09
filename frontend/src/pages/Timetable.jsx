@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ACADEMY_ADDRESS } from "../lib/academy";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { AppShell, Button, Modal, Notice, INPUT_CLS } from "../components/ui";
@@ -6,7 +7,7 @@ import { AppShell, Button, Modal, Notice, INPUT_CLS } from "../components/ui";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SHORT = { Monday: "Mon", Tuesday: "Tue", Wednesday: "Wed", Thursday: "Thu", Friday: "Fri", Saturday: "Sat" };
 const CLASS_ORDER = ["pg-8th", "pre-9th", "9th", "10th", "1st year"];
-const ADDRESS = "Goal Park, Raheem Garden, Muzaffar colony street # 23";
+const ADDRESS = ACADEMY_ADDRESS;
 const UPDATED_KEY = "keen.timetable.updated";
 
 const asList = (d) => (Array.isArray(d) ? d : d?.results ?? []);

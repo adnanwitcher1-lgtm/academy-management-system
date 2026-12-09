@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { api, downloadPdf, pdfPaths, loadSession } from "../lib/api";
 import { AppShell } from "../components/ui";
 
@@ -157,6 +158,7 @@ export default function TranscriptPage() {
           <article className="tx-sheet">
             <header className="tx-head">
               <h1>KEEN EVENING COACHING</h1>
+              <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
               <p>{subjectView === "all" ? "Full report card" : subjectView + " result"}</p>
             </header>
 

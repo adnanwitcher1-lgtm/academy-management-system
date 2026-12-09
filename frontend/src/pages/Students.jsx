@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import {
@@ -203,6 +204,7 @@ function AdmissionForm({ student, onClose }) {
               />
               <div>
                 <h1>KEEN EVENING COACHING</h1>
+                <p style={ADDRESS_STYLE}>{ACADEMY_ADDRESS}</p>
                 <p>Student Admission Form</p>
               </div>
             </div>
@@ -785,6 +787,13 @@ export default function Students() {
           >
             Roster ({count})
           </TabButton>
+
+          <Link
+            to="/hod/students/records"
+            className="rounded-lg border border-keen-border bg-white px-4 py-2 text-sm font-bold text-keen-charcoal hover:bg-slate-50"
+          >
+            Record list (print)
+          </Link>
 
           <TabButton
             active={tab === "pending"}
