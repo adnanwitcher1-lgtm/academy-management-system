@@ -239,3 +239,109 @@ class RecordListTests(TestCase):
         self.assertEqual(self.api.delete(url).status_code, 204)
         roster.refresh_from_db()
         self.assertFalse(roster.photo)
+
+
+class CardTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        from .factories import make_admin, make_class, make_student, make_teacher
+
+        self.admin = make_admin()
+        self.klass = make_class("10th")
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        self.teacher = make_teacher()
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_teacher_profile_has_designation_qr_and_photo_fields(self):
+        tp = self.teacher.teacher_profile
+        r = self.api.patch(f"/api/auth/teachers/profiles/{tp.id}/", {"designation": "Senior Chemistry Teacher"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["designation"], "Senior Chemistry Teacher")
+        self.assertTrue(r.data["qr_token"])
+        self.assertIsNone(r.data["photo_url"])
+
+    def test_every_teacher_has_a_unique_token(self):
+        from .factories import make_teacher
+
+        other = make_teacher("t2", "Miss Sara")
+        self.assertNotEqual(self.teacher.teacher_profile.qr_token, other.teacher_profile.qr_token)
+
+    def test_custom_cards_crud_is_admin_only(self):
+        from rest_framework.test import APIClient
+
+        r = self.api.post("/api/auth/cards/custom/", {"name": "Mr Guest", "designation": "Accountant", "detail": "0300-1234567"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        cid = r.data["id"]
+        self.assertTrue(r.data["qr_token"])
+        self.assertEqual(self.api.patch(f"/api/auth/cards/custom/{cid}/", {"name": "Mr Guest Jr"}, format="json").data["name"], "Mr Guest Jr")
+        self.assertEqual(len(self.api.get("/api/auth/cards/custom/").data), 1)
+        teacher = APIClient()
+        teacher.force_authenticate(self.teacher)
+        self.assertEqual(teacher.get("/api/auth/cards/custom/").status_code, 403)
+        self.assertEqual(self.api.delete(f"/api/auth/cards/custom/{cid}/").status_code, 204)
+
+    def test_photo_upload_for_teacher_and_custom_card(self):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        from .models import CustomCard
+
+        def jpeg():
+            buf = io.BytesIO()
+            Image.new("RGB", (60, 80), "red").save(buf, "JPEG")
+            return SimpleUploadedFile("p.jpg", buf.getvalue(), content_type="image/jpeg")
+
+        tp = self.teacher.teacher_profile
+        with self.settings(MEDIA_ROOT="/tmp/keen-test-media"):
+            r = self.api.post(f"/api/auth/teachers/profiles/{tp.id}/photo/", {"photo": jpeg()}, format="multipart")
+            self.assertEqual(r.status_code, 200, r.content)
+            tp.refresh_from_db()
+            self.assertTrue(tp.photo)
+            card = CustomCard.objects.create(name="Guest")
+            r = self.api.post(f"/api/auth/cards/custom/{card.id}/photo/", {"photo": jpeg()}, format="multipart")
+            self.assertEqual(r.status_code, 200, r.content)
+
+    def test_pdf_for_students_teachers_and_custom_cards(self):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        from .models import CustomCard
+
+        roster = self.ali.student_profile.roster_entry
+        buf = io.BytesIO()
+        Image.new("RGB", (300, 200), "blue").save(buf, "JPEG")  # a wide picture: must be cropped to fit
+        with self.settings(MEDIA_ROOT="/tmp/keen-test-media"):
+            roster.photo.save("x.jpg", SimpleUploadedFile("x.jpg", buf.getvalue(), content_type="image/jpeg"))
+            card = CustomCard.objects.create(name="Mr Guest", designation="Accountant")
+            tp = self.teacher.teacher_profile
+            url = f"/api/auth/cards/pdf/?student={roster.id}&teacher={tp.id}&custom={card.id}"
+            r = self.api.get(url)
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r.content.startswith(b"%PDF"))
+            self.assertIn("pdf", r["Content-Type"])
+            one = self.api.get(f"/api/auth/cards/pdf/?student={roster.id}")
+            self.assertIn("id-card.pdf", one["Content-Disposition"])
+
+    def test_pdf_needs_a_selection_and_an_admin(self):
+        from rest_framework.test import APIClient
+
+        self.assertEqual(self.api.get("/api/auth/cards/pdf/").status_code, 400)
+        teacher = APIClient()
+        teacher.force_authenticate(self.teacher)
+        self.assertEqual(teacher.get("/api/auth/cards/pdf/?student=1").status_code, 403)
+
+    def test_more_than_ten_cards_make_more_pages(self):
+        from .factories import make_student
+
+        ids = [self.ali.student_profile.roster_entry.id]
+        for i in range(11):
+            ids.append(make_student(f"X{i}", f"Student {i}", klass=self.klass).student_profile.roster_entry.id)
+        r = self.api.get("/api/auth/cards/pdf/?student=" + ",".join(map(str, ids)))
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.content.count(b"/Type /Page\n"), 2)

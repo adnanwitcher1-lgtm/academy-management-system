@@ -82,3 +82,15 @@ urlpatterns += [
     path("students/manage/reset-passwords/", ResetStudentPasswordsView.as_view(), name="student-reset-passwords"),
     path("students/manage/<int:pk>/photo/", StudentPhotoView.as_view(), name="student-photo"),
 ]
+
+
+from .cards import CardsPdfView, CustomCardDetailView, CustomCardListCreateView
+from .views import CustomCardPhotoView, TeacherPhotoView
+
+urlpatterns += [
+    path("cards/custom/", CustomCardListCreateView.as_view(), name="custom-card-list"),
+    path("cards/custom/<int:pk>/", CustomCardDetailView.as_view(), name="custom-card-detail"),
+    path("cards/custom/<int:pk>/photo/", CustomCardPhotoView.as_view(), name="custom-card-photo"),
+    path("cards/pdf/", CardsPdfView.as_view(), name="cards-pdf"),
+    path("teachers/profiles/<int:pk>/photo/", TeacherPhotoView.as_view(), name="teacher-photo"),
+]

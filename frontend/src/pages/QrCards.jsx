@@ -1,25 +1,49 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, mediaUrl } from "../lib/api";
-import { ACADEMY_ADDRESS, ACADEMY_NAME } from "../lib/academy";
-import { AppShell, Button, INPUT_CLS, Modal, Notice } from "../components/ui";
-import QrImage from "../components/QrImage";
+import { api, downloadPdf, mediaUrl } from "../lib/api";
+import { AppShell, Button, FormItem, INPUT_CLS, Modal, Notice } from "../components/ui";
+import AttendanceTimings from "../components/AttendanceTimings";
+import IdCard, { ID_CARD_CSS, initials, titleCase } from "../components/IdCard";
 
-/* Print an ID card with a QR code for every student, and keep each student's picture (upload or live camera). */
+/* ID cards with a QR code for students, teachers and hand-made cards. Admin only:
+   edit the text, set the picture (camera or upload), print or download one card or many. */
 
 const asList = (d) => (Array.isArray(d) ? d : d?.results ?? []);
 const natural = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
-const titleCase = (s) => (s || "").toLowerCase().replace(/(^|[\s.'-])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase());
-const initials = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const PREVIEW_LIMIT = 12;
 
-// Shrink a picture so it uploads fast: longest side 600px, JPEG.
-function toJpeg(source, width, height, maxSide = 600) {
-  const scale = Math.min(1, maxSide / Math.max(width, height));
+const TABS = [
+  { id: "student", label: "Students" },
+  { id: "teacher", label: "Teachers" },
+  { id: "custom", label: "Other cards" },
+];
+
+const PHOTO_API = {
+  student: { up: (id, blob) => api.uploadStudentPhoto(id, blob), del: (id) => api.deleteStudentPhoto(id) },
+  teacher: { up: (id, blob) => api.uploadTeacherPhoto(id, blob), del: (id) => api.deleteTeacherPhoto(id) },
+  custom: { up: (id, blob) => api.uploadCustomCardPhoto(id, blob), del: (id) => api.deleteCustomCardPhoto(id) },
+};
+
+// Make every picture the same shape: 3:4, cropped around the middle but leaning to the top (faces), then shrunk.
+function toCardJpeg(source, width, height) {
+  const ratio = 3 / 4;
+  let sw = width;
+  let sh = height;
+  let sx = 0;
+  let sy = 0;
+  if (width / height > ratio) {
+    sw = Math.round(height * ratio);
+    sx = Math.round((width - sw) / 2);
+  } else {
+    sh = Math.round(width / ratio);
+    sy = Math.round((height - sh) * 0.2);
+  }
+  const scale = Math.min(1, 600 / sh);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+  canvas.width = Math.round(sw * scale);
+  canvas.height = Math.round(sh * scale);
+  canvas.getContext("2d").drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
 }
 
 function loadImage(file) {
@@ -32,7 +56,46 @@ function loadImage(file) {
   });
 }
 
-function CameraModal({ student, onClose, onSaved }) {
+function toStudent(r) {
+  return {
+    key: "student:" + r.id, kind: "student", id: r.id, name: r.full_name, photo_url: r.photo_url, token: r.qr_token,
+    sort: [r.class_label, r.roll_no], search: [r.full_name, r.father_name, r.roll_no],
+    class_id: String(r.school_class || ""),
+    meta: [titleCase(r.father_name), r.class_label],
+    sub: titleCase(r.father_name),
+    lines: [
+      { text: r.father_name ? "S/D of " + titleCase(r.father_name) : "" },
+      { text: r.class_label ? "Class: " + r.class_label : "" },
+      { text: "Roll no: " + r.roll_no, bold: true },
+    ],
+    raw: r,
+  };
+}
+function toTeacher(t) {
+  const name = [t.first_name, t.last_name].filter(Boolean).join(" ") || t.username;
+  return {
+    key: "teacher:" + t.id, kind: "teacher", id: t.id, name, photo_url: t.photo_url, token: t.qr_token,
+    sort: ["", name], search: [name, t.designation, t.subject_specialization],
+    sub: t.designation || "Teacher",
+    lines: [
+      { text: t.designation || "Teacher", bold: true },
+      { text: t.subject_specialization },
+      { text: "ID: T-" + String(t.id).padStart(3, "0") },
+    ],
+    raw: t,
+  };
+}
+function toCustom(k) {
+  return {
+    key: "custom:" + k.id, kind: "custom", id: k.id, name: k.name, photo_url: k.photo_url, token: k.qr_token,
+    sort: ["", k.name], search: [k.name, k.designation, k.detail],
+    sub: k.designation,
+    lines: [{ text: k.designation, bold: true }, { text: k.detail }, { text: k.id_number ? "ID: " + k.id_number : "" }],
+    raw: k,
+  };
+}
+
+function CameraModal({ card, onClose, onBlob }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const [error, setError] = useState("");
@@ -65,9 +128,7 @@ function CameraModal({ student, onClose, onSaved }) {
     setBusy(true);
     setError("");
     try {
-      const blob = await toJpeg(v, v.videoWidth, v.videoHeight);
-      const res = await api.uploadStudentPhoto(student.id, blob, "camera.jpg");
-      onSaved(student.id, res.photo_url);
+      await onBlob(await toCardJpeg(v, v.videoWidth, v.videoHeight));
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -75,7 +136,7 @@ function CameraModal({ student, onClose, onSaved }) {
   }
 
   return (
-    <Modal open title={"Take a picture: " + titleCase(student.full_name)} subtitle="Ask the student to look at the camera, then press Capture." onClose={onClose}
+    <Modal open title={"Take a picture: " + titleCase(card.name)} subtitle="Ask them to look at the camera, then press Capture. It is cropped to fit the card." onClose={onClose}
       footer={<>
         <Button variant="secondary" onClick={onClose} className="px-4 py-2.5 text-sm">Cancel</Button>
         <Button onClick={capture} disabled={!ready || busy} className="px-5 py-2.5 text-sm font-bold">{busy ? "Saving..." : "Capture"}</Button>
@@ -88,57 +149,92 @@ function CameraModal({ student, onClose, onSaved }) {
   );
 }
 
-function IdCard({ s }) {
+const FIELDS = {
+  student: [
+    ["full_name", "Name", true], ["father_name", "Father name"], ["roll_no", "Roll no", true],
+  ],
+  teacher: [
+    ["first_name", "First name", true], ["last_name", "Last name"], ["designation", "Designation (printed on the card)"], ["subject_specialization", "Subject"],
+  ],
+  custom: [
+    ["name", "Name", true], ["designation", "Designation"], ["detail", "Phone / department (printed under it)"], ["id_number", "ID number"],
+  ],
+};
+
+function EditModal({ card, kind, onClose, onSaved }) {
+  const isNew = !card;
+  const [form, setForm] = useState(() => {
+    const src = card?.raw || {};
+    return Object.fromEntries(FIELDS[kind].map(([k]) => [k, src[k] ?? ""]));
+  });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      let saved;
+      if (kind === "student") saved = await api.updateStudentRoster(card.id, form);
+      else if (kind === "teacher") saved = await api.updateTeacherProfile(card.id, form);
+      else saved = isNew ? await api.createCustomCard(form) : await api.updateCustomCard(card.id, form);
+      onSaved(kind, saved);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="qc-card">
-      <div className="qc-top">
-        <img src="/keen-logo.png" alt="" />
-        <div>
-          <b>{ACADEMY_NAME}</b>
-          <span>{ACADEMY_ADDRESS}</span>
-        </div>
+    <Modal open title={isNew ? "New card" : "Edit card: " + titleCase(card.name)} onClose={onClose}
+      subtitle={kind === "custom" ? "A card you make by hand gets its own unique QR code." : "This also updates the " + kind + "'s record."}
+      footer={<>
+        <Button variant="secondary" onClick={onClose} className="px-4 py-2.5 text-sm">Cancel</Button>
+        <Button onClick={save} disabled={busy} className="px-5 py-2.5 text-sm font-bold">{busy ? "Saving..." : "Save"}</Button>
+      </>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {FIELDS[kind].map(([k, label, required]) => (
+          <FormItem key={k} label={label} required={required}>
+            <input className={INPUT_CLS} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+          </FormItem>
+        ))}
+        <div className="sm:col-span-2"><Notice>{error}</Notice></div>
       </div>
-      <div className="qc-body">
-        <div className="qc-photo">
-          {s.photo_url ? <img src={mediaUrl(s.photo_url)} alt="" /> : <span>{initials(s.full_name)}</span>}
-        </div>
-        <div className="qc-info">
-          <strong>{titleCase(s.full_name)}</strong>
-          {s.father_name ? <small>S/D of {titleCase(s.father_name)}</small> : null}
-          <small>Class: <b>{s.class_label || "-"}</b></small>
-          <small>Roll no: <b>{s.roll_no}</b></small>
-        </div>
-        <div className="qc-qr">
-          <QrImage token={s.qr_token} size={84} />
-        </div>
-      </div>
-      <div className="qc-foot">Scan this card at the gate to mark attendance</div>
-    </div>
+    </Modal>
   );
 }
 
 export default function QrCards() {
   const [params] = useSearchParams();
   const onlyStudent = params.get("student") || "";
-  const [rows, setRows] = useState([]);
+  const [tab, setTab] = useState("student");
+  const [students, setStudents] = useState([]);
+  const [teachers, setTeachers] = useState([]);
+  const [customs, setCustoms] = useState([]);
   const [classes, setClasses] = useState([]);
   const [classFilter, setClassFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [picked, setPicked] = useState(null); // null = everyone shown
+  const [picked, setPicked] = useState(null); // null = every card shown
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [camera, setCamera] = useState(null);
-  const [busyId, setBusyId] = useState(null);
+  const [editing, setEditing] = useState(null); // {card|null, kind}
+  const [timings, setTimings] = useState(false);
+  const [busyKey, setBusyKey] = useState(null);
   const fileRef = useRef(null);
   const fileFor = useRef(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [roster, cls] = await Promise.all([api.listStudentManage(), api.listSchoolClasses()]);
-      setRows(asList(roster).filter((r) => r.is_claimed));
+      const [roster, cls, tch, cus] = await Promise.all([
+        api.listStudentManage(), api.listSchoolClasses(), api.listTeacherProfiles(), api.listCustomCards(),
+      ]);
+      setStudents(asList(roster).filter((r) => r.is_claimed).map(toStudent));
       setClasses(asList(cls));
+      setTeachers(asList(tch).map(toTeacher));
+      setCustoms(asList(cus).map(toCustom));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -147,58 +243,96 @@ export default function QrCards() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const all = tab === "student" ? students : tab === "teacher" ? teachers : customs;
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows
-      .filter((r) => !onlyStudent || String(r.id) === onlyStudent)
-      .filter((r) => !classFilter || String(r.school_class) === classFilter)
-      .filter((r) => !q || [r.full_name, r.father_name, r.roll_no].some((v) => String(v || "").toLowerCase().includes(q)))
-      .sort((a, b) => natural(a.class_label, b.class_label) || natural(a.roll_no, b.roll_no));
-  }, [rows, classFilter, search, onlyStudent]);
+    return all
+      .filter((c) => tab !== "student" || !onlyStudent || String(c.id) === onlyStudent)
+      .filter((c) => tab !== "student" || !classFilter || c.class_id === classFilter)
+      .filter((c) => !q || c.search.some((v) => String(v || "").toLowerCase().includes(q)))
+      .sort((a, b) => natural(a.sort[0], b.sort[0]) || natural(a.sort[1], b.sort[1]));
+  }, [all, tab, classFilter, search, onlyStudent]);
 
-  const chosen = picked ? shown.filter((r) => picked.has(r.id)) : shown;
-  const toggle = (id) => {
-    const next = new Set(picked ?? shown.map((r) => r.id));
-    next.has(id) ? next.delete(id) : next.add(id);
+  const chosen = picked ? shown.filter((c) => picked.has(c.key)) : shown;
+  const toggle = (key) => {
+    const next = new Set(picked ?? shown.map((c) => c.key));
+    next.has(key) ? next.delete(key) : next.add(key);
     setPicked(next);
   };
-  const withPhoto = shown.filter((r) => r.photo_url).length;
+  const withPhoto = shown.filter((c) => c.photo_url).length;
 
-  function photoSaved(id, url) {
-    setRows((list) => list.map((r) => (r.id === id ? { ...r, photo_url: url } : r)));
-    setCamera(null);
+  const patchCard = (card, photo_url) => {
+    const upd = (list) => list.map((c) => (c.key === card.key ? { ...c, photo_url, raw: { ...c.raw, photo_url } } : c));
+    if (card.kind === "student") setStudents(upd);
+    else if (card.kind === "teacher") setTeachers(upd);
+    else setCustoms(upd);
+  };
+
+  async function savePhoto(card, blob) {
+    const res = await PHOTO_API[card.kind].up(card.id, blob);
+    patchCard(card, res.photo_url);
     setNotice("Picture saved.");
   }
 
   async function onFile(e) {
     const file = e.target.files?.[0];
-    const id = fileFor.current;
+    const card = fileFor.current;
     e.target.value = "";
-    if (!file || !id) return;
-    setBusyId(id);
+    if (!file || !card) return;
+    setBusyKey(card.key);
     setError("");
     try {
       const img = await loadImage(file);
-      const blob = await toJpeg(img, img.naturalWidth, img.naturalHeight);
-      const res = await api.uploadStudentPhoto(id, blob, "photo.jpg");
-      photoSaved(id, res.photo_url);
+      await savePhoto(card, await toCardJpeg(img, img.naturalWidth, img.naturalHeight));
     } catch (err) {
       setError(err.message);
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   }
 
-  async function removePhoto(r) {
-    if (!window.confirm(`Remove the picture of ${titleCase(r.full_name)}?`)) return;
-    setBusyId(r.id);
+  async function removePhoto(card) {
+    if (!window.confirm(`Remove the picture of ${titleCase(card.name)}?`)) return;
+    setBusyKey(card.key);
     try {
-      await api.deleteStudentPhoto(r.id);
-      setRows((list) => list.map((x) => (x.id === r.id ? { ...x, photo_url: null } : x)));
+      await PHOTO_API[card.kind].del(card.id);
+      patchCard(card, null);
     } catch (e) {
       setError(e.message);
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
+    }
+  }
+
+  async function removeCustom(card) {
+    if (!window.confirm(`Delete the card of ${card.name}?`)) return;
+    try {
+      await api.deleteCustomCard(card.id);
+      setCustoms((l) => l.filter((c) => c.id !== card.id));
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  function afterEdit(kind, saved) {
+    setEditing(null);
+    setNotice("Card saved.");
+    // Re-read the lists so every card shows exactly what is stored.
+    if (kind === "custom") api.listCustomCards().then((d) => setCustoms(asList(d).map(toCustom)));
+    else load();
+    return saved;
+  }
+
+  function pdfPath(cards) {
+    const ids = (kind) => cards.filter((c) => c.kind === kind).map((c) => c.id).join(",");
+    return `/api/auth/cards/pdf/?student=${ids("student")}&teacher=${ids("teacher")}&custom=${ids("custom")}`;
+  }
+  async function pdf(cards, { open }) {
+    setError("");
+    try {
+      await downloadPdf(pdfPath(cards), cards.length === 1 ? "id-card.pdf" : "id-cards.pdf", { open });
+    } catch (e) {
+      setError(e.message);
     }
   }
 
@@ -206,34 +340,52 @@ export default function QrCards() {
     <AppShell
       badge="Attendance"
       title="QR ID cards"
-      subtitle="Print a card with a personal QR code for each student. Pictures are optional."
-      action={<Link to="/attendance/scan" className="rounded-lg bg-keen-cyan px-4 py-2 text-sm font-bold text-keen-darkest hover:bg-keen-cyanDark">Open scanner</Link>}
+      subtitle="Cards for students, teachers and anyone else. Each has its own unique QR code."
+      action={
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => setTimings(true)} className="px-4 py-2 text-sm font-bold">Timings</Button>
+          <Link to="/attendance/scan" className="rounded-lg bg-keen-cyan px-4 py-2 text-sm font-bold text-keen-darkest hover:bg-keen-cyanDark">Open scanner</Link>
+        </div>
+      }
     >
-      <style>{css}</style>
+      <style>{ID_CARD_CSS}</style>
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
-      <div className="space-y-4 print:hidden">
+      <div className="space-y-4">
+        <div className="flex gap-1 rounded-xl bg-slate-100 p-1 sm:w-fit">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" onClick={() => { setTab(t.id); setPicked(null); setSearch(""); }}
+              className={"rounded-lg px-4 py-2 text-sm font-bold " + (tab === t.id ? "bg-white text-keen-charcoal shadow-sm" : "text-keen-muted hover:text-keen-charcoal")}>
+              {t.label} <span className="ml-1 text-xs font-semibold text-keen-muted">{(t.id === "student" ? students : t.id === "teacher" ? teachers : customs).length}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-end gap-3">
-          <label className="text-xs font-bold text-keen-muted">
-            Class
-            <select className={INPUT_CLS + " mt-1 min-w-[10rem]"} value={classFilter} onChange={(e) => { setClassFilter(e.target.value); setPicked(null); }}>
-              <option value="">All classes</option>
-              {classes.map((c) => <option key={c.id} value={c.id}>{c.name + (c.section ? " " + c.section : "")}</option>)}
-            </select>
-          </label>
+          {tab === "student" && (
+            <label className="text-xs font-bold text-keen-muted">
+              Class
+              <select className={INPUT_CLS + " mt-1 min-w-[10rem]"} value={classFilter} onChange={(e) => { setClassFilter(e.target.value); setPicked(null); }}>
+                <option value="">All classes</option>
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.name + (c.section ? " " + c.section : "")}</option>)}
+              </select>
+            </label>
+          )}
           <label className="text-xs font-bold text-keen-muted">
             Search
-            <input className={INPUT_CLS + " mt-1 min-w-[14rem]"} placeholder="Name or roll no" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className={INPUT_CLS + " mt-1 min-w-[14rem]"} placeholder="Name, roll no, designation" value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
-          {onlyStudent && <Link to="/attendance/cards" className="pb-2.5 text-sm font-bold text-[#0A8F94] hover:underline">Show everyone</Link>}
-          <div className="ml-auto flex items-center gap-3">
-            <span className="text-sm text-keen-muted">{chosen.length} card(s) selected, {withPhoto} of {shown.length} have a picture</span>
-            <Button onClick={() => window.print()} disabled={!chosen.length} className="px-5 py-2.5 text-sm font-bold">Print {chosen.length} card(s)</Button>
+          {tab === "student" && onlyStudent && <Link to="/attendance/cards" className="pb-2.5 text-sm font-bold text-[#0A8F94] hover:underline">Show everyone</Link>}
+          {tab === "custom" && <Button onClick={() => setEditing({ card: null, kind: "custom" })} className="px-4 py-2.5 text-sm font-bold">+ New card</Button>}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <span className="text-sm text-keen-muted">{chosen.length} selected, {withPhoto} of {shown.length} have a picture</span>
+            <Button variant="secondary" disabled={!chosen.length} onClick={() => pdf(chosen, { open: false })} className="px-4 py-2.5 text-sm font-bold">Download PDF</Button>
+            <Button disabled={!chosen.length} onClick={() => pdf(chosen, { open: true })} className="px-5 py-2.5 text-sm font-bold">Print {chosen.length} card(s)</Button>
           </div>
         </div>
         <Notice>{error}</Notice>
         <Notice tone="success">{notice}</Notice>
 
-        <div className="overflow-hidden rounded-2xl border border-keen-border bg-white shadow-sm">
+        <div className="overflow-x-auto rounded-2xl border border-keen-border bg-white shadow-sm">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs font-bold uppercase tracking-wide text-keen-muted">
               <tr>
@@ -241,28 +393,39 @@ export default function QrCards() {
                   <input type="checkbox" checked={chosen.length === shown.length && shown.length > 0}
                     onChange={(e) => setPicked(e.target.checked ? null : new Set())} aria-label="Select all" />
                 </th>
-                <th className="px-3 py-2">Picture</th><th className="px-3 py-2">Student</th><th className="px-3 py-2">Class</th><th className="px-3 py-2">Roll no</th><th className="px-3 py-2 text-right">Picture</th>
+                <th className="px-3 py-2">Picture</th>
+                <th className="px-3 py-2">{tab === "student" ? "Student" : "Name"}</th>
+                <th className="px-3 py-2">{tab === "student" ? "Class / Roll no" : "Designation"}</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-keen-border">
-              {loading && <tr><td colSpan={6} className="p-6 text-center text-keen-muted">Loading...</td></tr>}
-              {!loading && shown.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-keen-muted">No students match.</td></tr>}
-              {shown.map((r) => (
-                <tr key={r.id}>
-                  <td className="px-3 py-2"><input type="checkbox" checked={picked ? picked.has(r.id) : true} onChange={() => toggle(r.id)} /></td>
+              {loading && <tr><td colSpan={5} className="p-6 text-center text-keen-muted">Loading...</td></tr>}
+              {!loading && shown.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-keen-muted">{tab === "custom" ? "No cards yet. Use + New card." : "Nothing matches."}</td></tr>}
+              {shown.map((c) => (
+                <tr key={c.key}>
+                  <td className="px-3 py-2"><input type="checkbox" checked={picked ? picked.has(c.key) : true} onChange={() => toggle(c.key)} /></td>
                   <td className="px-3 py-2">
-                    {r.photo_url
-                      ? <img src={mediaUrl(r.photo_url)} alt="" className="h-12 w-10 rounded-lg object-cover" />
-                      : <div className="flex h-12 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-400">{initials(r.full_name)}</div>}
+                    {c.photo_url
+                      ? <img src={mediaUrl(c.photo_url)} alt="" className="h-14 w-11 rounded-lg object-cover object-top" />
+                      : <div className="flex h-14 w-11 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-400">{initials(c.name)}</div>}
                   </td>
-                  <td className="px-3 py-2 font-semibold text-keen-charcoal">{titleCase(r.full_name)}{r.father_name ? <span className="block text-xs font-normal text-keen-muted">{titleCase(r.father_name)}</span> : null}</td>
-                  <td className="px-3 py-2">{r.class_label}</td>
-                  <td className="px-3 py-2 font-mono">{r.roll_no}</td>
+                  <td className="px-3 py-2 font-semibold text-keen-charcoal">
+                    {titleCase(c.name)}
+                    {c.kind === "student" && c.sub ? <span className="block text-xs font-normal text-keen-muted">{c.sub}</span> : null}
+                  </td>
+                  <td className="px-3 py-2">
+                    {c.kind === "student" ? <>{c.raw.class_label}<span className="ml-2 font-mono text-xs text-keen-muted">{c.raw.roll_no}</span></> : c.sub}
+                  </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap justify-end gap-1.5">
-                      <Button variant="secondary" disabled={busyId === r.id} onClick={() => setCamera(r)} className="px-3 py-1.5 text-xs font-bold">Camera</Button>
-                      <Button variant="secondary" disabled={busyId === r.id} onClick={() => { fileFor.current = r.id; fileRef.current?.click(); }} className="px-3 py-1.5 text-xs font-bold">{busyId === r.id ? "Saving..." : "Upload"}</Button>
-                      {r.photo_url && <Button variant="secondary" disabled={busyId === r.id} onClick={() => removePhoto(r)} className="px-3 py-1.5 text-xs font-bold">Remove</Button>}
+                      <Button variant="secondary" disabled={busyKey === c.key} onClick={() => setCamera(c)} className="px-2.5 py-1.5 text-xs font-bold">Camera</Button>
+                      <Button variant="secondary" disabled={busyKey === c.key} onClick={() => { fileFor.current = c; fileRef.current?.click(); }} className="px-2.5 py-1.5 text-xs font-bold">{busyKey === c.key ? "Saving..." : "Upload"}</Button>
+                      {c.photo_url && <Button variant="secondary" disabled={busyKey === c.key} onClick={() => removePhoto(c)} className="px-2.5 py-1.5 text-xs font-bold">Remove pic</Button>}
+                      <Button variant="secondary" onClick={() => setEditing({ card: c, kind: c.kind })} className="px-2.5 py-1.5 text-xs font-bold">Edit</Button>
+                      <Button variant="secondary" onClick={() => pdf([c], { open: true })} className="px-2.5 py-1.5 text-xs font-bold">Print</Button>
+                      <Button variant="secondary" onClick={() => pdf([c], { open: false })} className="px-2.5 py-1.5 text-xs font-bold">PDF</Button>
+                      {c.kind === "custom" && <Button variant="secondary" onClick={() => removeCustom(c)} className="px-2.5 py-1.5 text-xs font-bold text-red-600">Delete</Button>}
                     </div>
                   </td>
                 </tr>
@@ -270,39 +433,22 @@ export default function QrCards() {
             </tbody>
           </table>
         </div>
-        <h3 className="pt-2 text-sm font-extrabold text-keen-charcoal">Cards that will print</h3>
+
+        {chosen.length > 0 && (
+          <>
+            <h3 className="pt-2 text-sm font-extrabold text-keen-charcoal">
+              Preview {chosen.length > PREVIEW_LIMIT ? `(first ${PREVIEW_LIMIT} of ${chosen.length})` : ""}
+            </h3>
+            <div className="qc-sheet">
+              {chosen.slice(0, PREVIEW_LIMIT).map((c) => <IdCard key={c.key} card={c} />)}
+            </div>
+          </>
+        )}
       </div>
 
-      <div className="qc-sheet">
-        {chosen.map((s) => <IdCard key={s.id} s={s} />)}
-      </div>
-
-      {camera && <CameraModal student={camera} onClose={() => setCamera(null)} onSaved={photoSaved} />}
+      {camera && <CameraModal card={camera} onClose={() => setCamera(null)} onBlob={async (blob) => { await savePhoto(camera, blob); setCamera(null); }} />}
+      {editing && <EditModal card={editing.card} kind={editing.kind} onClose={() => setEditing(null)} onSaved={afterEdit} />}
+      <AttendanceTimings open={timings} onClose={() => setTimings(false)} />
     </AppShell>
   );
 }
-
-const css = `
-.qc-sheet { display: grid; grid-template-columns: repeat(auto-fill, 85.6mm); gap: 4mm; justify-content: start; margin-top: 8px; }
-.qc-card { width: 85.6mm; height: 54mm; box-sizing: border-box; border: 0.3mm solid #0A8F94; border-radius: 3mm; overflow: hidden; background: #fff; display: flex; flex-direction: column; break-inside: avoid; page-break-inside: avoid; font-family: Arial, Helvetica, sans-serif; color: #1c2530; }
-.qc-top { display: flex; align-items: center; gap: 2mm; background: #0A8F94; color: #fff; padding: 1.6mm 2.5mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.qc-top img { height: 8mm; width: 8mm; border-radius: 50%; background: #fff; }
-.qc-top b { display: block; font-size: 8.5pt; letter-spacing: .02em; line-height: 1.1; }
-.qc-top span { display: block; font-size: 4.6pt; line-height: 1.15; opacity: .95; }
-.qc-body { flex: 1; display: flex; align-items: center; gap: 2.5mm; padding: 2mm 2.5mm; }
-.qc-photo { width: 21mm; height: 26mm; flex: none; border: 0.3mm solid #d9e2ec; border-radius: 1.5mm; overflow: hidden; background: #eef2f6; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #94a3b8; font-size: 14pt; }
-.qc-photo img { width: 100%; height: 100%; object-fit: cover; }
-.qc-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .8mm; }
-.qc-info strong { font-size: 9pt; line-height: 1.15; }
-.qc-info small { font-size: 6.6pt; color: #3b4a5a; }
-.qc-qr { flex: none; }
-.qc-qr img, .qc-qr div { width: 22mm !important; height: 22mm !important; }
-.qc-foot { background: #E3FAFB; text-align: center; font-size: 5.6pt; font-weight: 700; padding: .9mm 0; color: #0A6F73; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-@media print {
-  @page { size: A4; margin: 10mm; }
-  html, body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body * { visibility: hidden; }
-  .qc-sheet, .qc-sheet * { visibility: visible; }
-  .qc-sheet { position: absolute; left: 0; top: 0; margin: 0; grid-template-columns: repeat(2, 85.6mm); gap: 4mm; }
-}
-`;

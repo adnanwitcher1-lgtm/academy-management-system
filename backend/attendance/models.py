@@ -45,6 +45,8 @@ class AttendanceEntry(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PRESENT)
     note = models.CharField(max_length=200, blank=True)
     marked_at = models.DateTimeField(default=_tz.now)
+    check_out_at = models.DateTimeField(null=True, blank=True)
+    left_early = models.BooleanField(default=False)
     marked_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="attendance_day_marked"
     )
@@ -76,6 +78,8 @@ class TeacherAttendance(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PRESENT)
     note = models.CharField(max_length=200, blank=True)
     marked_at = models.DateTimeField(default=_tz.now)
+    check_out_at = models.DateTimeField(null=True, blank=True)
+    left_early = models.BooleanField(default=False)
     marked_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="teacher_attendance_marked",
@@ -101,3 +105,23 @@ class Holiday(models.Model):
 
     def __str__(self):
         return f"{self.date} {self.title}"
+
+
+class AcademySettings(models.Model):
+    """One row for the whole academy: opening / closing time and the attendance rules that follow from them."""
+
+    start_time = models.TimeField(null=True, blank=True, help_text="Arriving after this (plus grace) counts as late.")
+    end_time = models.TimeField(null=True, blank=True, help_text="Leaving before this counts as early leaving.")
+    late_grace_minutes = models.PositiveSmallIntegerField(default=0)
+    auto_absent = models.BooleanField(default=True, help_text="Mark students with no attendance as absent after closing time.")
+    auto_absent_teachers = models.BooleanField(default=False)
+    auto_absent_since = models.DateField(default=_tz.localdate, help_text="Never back-fills days before this date.")
+    last_auto_run = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name_plural = "Academy settings"
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

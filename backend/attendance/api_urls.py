@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .attendance_api import (
+    AcademySettingsView,
     AttendanceScansTodayView,
     AttendanceScanView,
     AttendanceClassesView,
@@ -16,6 +17,7 @@ from .attendance_api import (
 )
 
 urlpatterns = [
+    path("settings/", AcademySettingsView.as_view(), name="attendance-settings"),
     path("scan/", AttendanceScanView.as_view(), name="attendance-scan"),
     path("scans/today/", AttendanceScansTodayView.as_view(), name="attendance-scans-today"),
     path("classes/", AttendanceClassesView.as_view(), name="attendance-classes"),

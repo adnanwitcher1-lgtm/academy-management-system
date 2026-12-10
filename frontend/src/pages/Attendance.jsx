@@ -415,6 +415,12 @@ function ClassSheet() {
                             onChange={(e) => setNote(s.student, e.target.value)}
                             aria-label={"Note for " + s.name}
                           />
+                          {(s.in_time || s.out_time) && (
+                            <span style={{ display: "block", fontSize: 11, marginTop: 2, color: s.left_early ? "#b45309" : "#5a6672" }}>
+                              {s.in_time ? "In " + s.in_time : ""}
+                              {s.out_time ? (s.in_time ? " - " : "") + "Out " + s.out_time + (s.left_early ? " (early going)" : "") : ""}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     );

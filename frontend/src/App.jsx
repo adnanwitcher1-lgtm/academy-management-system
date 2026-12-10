@@ -86,7 +86,7 @@ export default function App() {
           <Route
             path="/attendance/cards"
             element={
-              <Protected allow={["hod", "admin", "staff"]}>
+              <Protected allow={["admin"]}>
                 <QrCards />
               </Protected>
             }

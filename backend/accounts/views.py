@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .models import StudentRoster
+from .models import CustomCard, StudentRoster, TeacherProfile
 from .permissions import IsAdmin
 from .serializers import (
     MyTokenObtainPairSerializer,
@@ -295,12 +295,13 @@ class StudentPhotoView(APIView):
     permission_classes = [IsAdmin]
     parser_classes = [MultiPartParser, FormParser]
     MAX_BYTES = 3 * 1024 * 1024
+    model = StudentRoster
 
     def post(self, request, pk):
         from django.core.exceptions import ValidationError as DjangoValidationError
         from django.forms import ImageField as FormImageField
 
-        roster = get_object_or_404(StudentRoster, pk=pk)
+        roster = get_object_or_404(self.model, pk=pk)
         upload = request.FILES.get("photo")
         if not upload:
             return Response({"detail": "Choose a picture first."}, status=400)
@@ -317,7 +318,15 @@ class StudentPhotoView(APIView):
         return Response({"photo_url": roster.photo.url})
 
     def delete(self, request, pk):
-        roster = get_object_or_404(StudentRoster, pk=pk)
+        roster = get_object_or_404(self.model, pk=pk)
         if roster.photo:
             roster.photo.delete(save=True)
         return Response(status=204)
+
+
+class TeacherPhotoView(StudentPhotoView):
+    model = TeacherProfile
+
+
+class CustomCardPhotoView(StudentPhotoView):
+    model = CustomCard

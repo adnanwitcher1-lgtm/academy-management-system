@@ -123,10 +123,11 @@ class QrScanTests(TestCase):
         entry = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
         self.assertEqual(entry.status, "present")
 
-    def test_card_prefix_works_and_second_scan_keeps_first_time(self):
+    def test_card_prefix_works_and_a_double_tap_keeps_first_time(self):
         self.scan("KEEN:" + self.roster.qr_token, self.at(15, 7))
-        again = self.scan(self.roster.qr_token, self.at(15, 40))
+        again = self.scan(self.roster.qr_token, self.at(15, 9))
         self.assertTrue(again.data["already"])
+        self.assertEqual(again.data["action"], "already")
         self.assertEqual(again.data["time"], "3:07 PM")
         self.assertEqual(AttendanceEntry.objects.filter(student=self.ali).count(), 1)
 
@@ -156,3 +157,150 @@ class QrScanTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["count"], 1)
         self.assertEqual(r.data["results"][0]["time"], "3:07 PM")
+
+
+class TimingsTests(TestCase):
+    """Opening/closing times set by the admin: late, early leaving, teacher cards, auto absent."""
+
+    def setUp(self):
+        from datetime import datetime
+        from unittest import mock
+
+        from django.utils import timezone
+
+        from accounts.factories import make_teacher
+
+        self.admin = make_admin()
+        self.klass = make_class("10th")
+        self.ali = make_student("R001", "Ali Raza", klass=self.klass)
+        self.roster = self.ali.student_profile.roster_entry
+        self.teacher = make_teacher()
+        self.tp = self.teacher.teacher_profile
+        # They "joined" long before the dates used below, so auto-absent applies to them.
+        from accounts.models import StudentRoster, User
+
+        old = timezone.make_aware(datetime(2026, 1, 1, 9, 0))
+        StudentRoster.objects.update(created_at=old)
+        User.objects.update(date_joined=old)
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+        self.tz = timezone.get_current_timezone()
+        self.at = lambda h, m, d=21: timezone.make_aware(datetime(2026, 10, d, h, m), self.tz)
+        self._mock = mock
+
+    def scan(self, code, when):
+        with self._mock.patch("attendance.attendance_api._local_now", return_value=when):
+            return self.api.post("/api/attendance/scan/", {"code": code}, format="json")
+
+    def set_times(self, start="15:00", end="18:00", grace=0, **extra):
+        # The real clock is far from the 2026-10 dates used here, so skip the automatic run on save.
+        with self._mock.patch("attendance.attendance_api.run_auto_absent"):
+            r = self.api.put("/api/attendance/settings/", {"start_time": start, "end_time": end, "late_grace_minutes": grace, **extra}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        return r
+
+    def test_only_admin_changes_times_and_bad_values_are_refused(self):
+        self.set_times()
+        self.assertEqual(self.api.get("/api/attendance/settings/").data["start_time"], "15:00")
+        staff = APIClient()
+        staff.force_authenticate(self.teacher)
+        self.assertEqual(staff.get("/api/attendance/settings/").status_code, 200)
+        self.assertEqual(staff.put("/api/attendance/settings/", {"start_time": "09:00"}, format="json").status_code, 403)
+        self.assertEqual(self.api.put("/api/attendance/settings/", {"start_time": "18:00", "end_time": "15:00"}, format="json").status_code, 400)
+        self.assertEqual(self.api.put("/api/attendance/settings/", {"start_time": "soon"}, format="json").status_code, 400)
+
+    def test_late_uses_admin_start_time_and_grace(self):
+        self.set_times(start="15:00", grace=10)
+        self.assertEqual(self.scan(self.roster.qr_token, self.at(15, 8)).data["status"], "present")
+        AttendanceEntry.objects.all().delete()
+        r = self.scan(self.roster.qr_token, self.at(15, 25))
+        self.assertEqual(r.data["status"], "late")
+        self.assertEqual(r.data["minutes_late"], 25)
+
+    def test_second_scan_checks_out_and_flags_early_leaving(self):
+        self.set_times(start="15:00", end="18:00")
+        self.scan(self.roster.qr_token, self.at(14, 55))
+        r = self.scan(self.roster.qr_token, self.at(17, 0))
+        self.assertEqual(r.data["action"], "out")
+        self.assertTrue(r.data["left_early"])
+        self.assertEqual(r.data["minutes_early"], 60)
+        self.assertEqual(r.data["check_out"], "5:00 PM")
+        entry = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        self.assertTrue(entry.left_early)
+        self.assertEqual(entry.status, "present")
+        self.assertEqual(r.data["time"], "2:55 PM")
+        # leaving on time later clears the flag
+        later = self.scan(self.roster.qr_token, self.at(18, 5))
+        self.assertEqual(later.data["action"], "out")
+        self.assertFalse(later.data["left_early"])
+
+    def test_teacher_card_marks_teacher_with_own_shift(self):
+        from datetime import time
+
+        from .models import TeacherAttendance
+
+        self.tp.shift_start = time(14, 0)
+        self.tp.save()
+        self.set_times(start="15:00", end="18:00")
+        r = self.scan(self.tp.qr_token, self.at(14, 30))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["kind"], "teacher")
+        self.assertEqual(r.data["status"], "late")  # shift started at 14:00, not 15:00
+        self.assertEqual(r.data["student"]["name"], "Sir Numan")
+        self.assertTrue(TeacherAttendance.objects.filter(teacher=self.tp, date=WEDNESDAY, status="late").exists())
+
+    def test_custom_card_is_recognised_without_attendance(self):
+        from accounts.models import CustomCard
+
+        card = CustomCard.objects.create(name="Mr Guest", designation="Accountant")
+        r = self.scan(card.qr_token, self.at(15, 0))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["kind"], "custom")
+        self.assertEqual(AttendanceEntry.objects.count(), 0)
+
+    def test_auto_absent_marks_only_finished_working_days(self):
+        from datetime import date as d
+
+        from .timing import run_auto_absent
+
+        self.set_times(start="15:00", end="18:00", auto_absent_since="2026-10-19")
+        # Mon 19 and Tue 20 are over, Sun 18 is before 'since'; Wed 21 is not over at 16:00.
+        run_auto_absent(force=True, now=self.at(16, 0))
+        days = sorted(AttendanceEntry.objects.filter(student=self.ali).values_list("date", "status", "note"))
+        self.assertEqual(days, [(d(2026, 10, 19), "absent", "Auto absent"), (d(2026, 10, 20), "absent", "Auto absent")])
+        # after closing time today is included
+        run_auto_absent(force=True, now=self.at(18, 30))
+        self.assertTrue(AttendanceEntry.objects.filter(student=self.ali, date=WEDNESDAY, status="absent").exists())
+
+    def test_auto_absent_keeps_real_marks_skips_holidays_and_can_be_overridden(self):
+        from .timing import run_auto_absent
+
+        Holiday.objects.create(date=date(2026, 10, 20), title="Test holiday")
+        AttendanceEntry.objects.create(student=self.ali, school_class=self.klass, date=date(2026, 10, 19), status="present")
+        self.set_times(start="15:00", end="18:00", auto_absent_since="2026-10-19")
+        run_auto_absent(force=True, now=self.at(19, 0))
+        rows = {e.date.isoformat(): e.status for e in AttendanceEntry.objects.filter(student=self.ali)}
+        self.assertEqual(rows["2026-10-19"], "present")
+        self.assertNotIn("2026-10-20", rows)  # holiday rows only appear when somebody opens that day
+        self.assertEqual(rows["2026-10-21"], "absent")
+        # a scan afterwards turns the auto-absent into present/late
+        r = self.scan(self.roster.qr_token, self.at(19, 30))
+        self.assertEqual(r.data["action"], "in")
+
+    def test_auto_absent_does_nothing_without_a_closing_time_or_when_off(self):
+        from .timing import run_auto_absent
+
+        self.assertEqual(run_auto_absent(force=True, now=self.at(20, 0)), 0)
+        self.set_times(start="15:00", end="18:00", auto_absent=False, auto_absent_since="2026-10-19")
+        self.assertEqual(run_auto_absent(force=True, now=self.at(20, 0)), 0)
+
+    def test_auto_absent_for_teachers_is_optional(self):
+        from .models import TeacherAttendance
+        from .timing import run_auto_absent
+
+        self.set_times(start="15:00", end="18:00", auto_absent_since="2026-10-21")
+        run_auto_absent(force=True, now=self.at(19, 0))
+        self.assertEqual(TeacherAttendance.objects.count(), 0)
+        self.set_times(start="15:00", end="18:00", auto_absent_since="2026-10-21", auto_absent_teachers=True)
+        run_auto_absent(force=True, now=self.at(19, 0))
+        self.assertEqual(TeacherAttendance.objects.filter(teacher=self.tp, status="absent").count(), 1)

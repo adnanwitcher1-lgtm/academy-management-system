@@ -302,6 +302,29 @@ export const api = {
   deleteStudentPhoto: (rosterId) =>
     request(`/api/auth/students/manage/${rosterId}/photo/`, { method: "DELETE" }),
 
+  uploadTeacherPhoto: (id, blob, name = "photo.jpg") => {
+    const form = new FormData();
+    form.append("photo", blob, name);
+    return uploadForm(`/api/auth/teachers/profiles/${id}/photo/`, form);
+  },
+  deleteTeacherPhoto: (id) => request(`/api/auth/teachers/profiles/${id}/photo/`, { method: "DELETE" }),
+
+  // ---- Hand-made ID cards ----
+  listCustomCards: () => request("/api/auth/cards/custom/"),
+  createCustomCard: (payload) => request("/api/auth/cards/custom/", { method: "POST", body: payload }),
+  updateCustomCard: (id, payload) => request(`/api/auth/cards/custom/${id}/`, { method: "PATCH", body: payload }),
+  deleteCustomCard: (id) => request(`/api/auth/cards/custom/${id}/`, { method: "DELETE" }),
+  uploadCustomCardPhoto: (id, blob, name = "photo.jpg") => {
+    const form = new FormData();
+    form.append("photo", blob, name);
+    return uploadForm(`/api/auth/cards/custom/${id}/photo/`, form);
+  },
+  deleteCustomCardPhoto: (id) => request(`/api/auth/cards/custom/${id}/photo/`, { method: "DELETE" }),
+
+  // ---- Academy timings (opening / closing time, late and early-leaving rules) ----
+  attendanceSettings: () => request("/api/attendance/settings/"),
+  saveAttendanceSettings: (payload) => request("/api/attendance/settings/", { method: "PUT", body: payload }),
+
   // ---- QR attendance ----
   attendanceScan: (code) => request("/api/attendance/scan/", { method: "POST", body: { code } }),
   attendanceScansToday: (schoolClass) =>

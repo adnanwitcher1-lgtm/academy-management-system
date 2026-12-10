@@ -75,9 +75,30 @@ class TeacherProfile(models.Model):
     salary = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     shift_start = models.TimeField(null=True, blank=True)
     shift_end = models.TimeField(null=True, blank=True)
+    designation = models.CharField(max_length=80, blank=True)
+    qr_token = models.CharField(max_length=32, unique=True, default=new_qr_token, editable=False)
+    photo = models.ImageField(upload_to="teacher_photos/", null=True, blank=True)
 
     def __str__(self):
         return self.user.username
+
+
+class CustomCard(models.Model):
+    """An ID card made by hand (office staff, a guest speaker...). Has its own unique QR code."""
+
+    name = models.CharField(max_length=120)
+    designation = models.CharField(max_length=80, blank=True)
+    detail = models.CharField(max_length=120, blank=True, help_text="Phone, CNIC, department... printed under the title.")
+    id_number = models.CharField(max_length=40, blank=True)
+    qr_token = models.CharField(max_length=32, unique=True, default=new_qr_token, editable=False)
+    photo = models.ImageField(upload_to="card_photos/", null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self):
+        return self.name
 
 
 

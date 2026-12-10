@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, downloadPdf, mediaUrl, pdfPaths } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import QrImage from "../components/QrImage";
 import { AppShell, Button, Notice, Panel } from "../components/ui";
 
@@ -86,6 +87,7 @@ function Table({ head, children, empty }) {
 }
 
 export default function StudentProfile({ self = false }) {
+  const { role } = useAuth();
   const { rosterId } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -146,6 +148,9 @@ export default function StudentProfile({ self = false }) {
   const att = data.attendance.summary;
   const fs = data.fee_summary;
   const profilePdf = self ? pdfPaths.myProfile() : pdfPaths.studentProfile(s.roster_id);
+  const isAdmin = !self && role === "admin";
+  const cardPdf = (open) =>
+    downloadPdf(`/api/auth/cards/pdf/?student=${s.roster_id}`, "id-card.pdf", { open }).catch((e) => window.alert(e.message));
   const fileName = `student-profile-${s.roll_no}.pdf`;
   const tabs = [
     ["overview", "Overview"],
@@ -190,10 +195,12 @@ export default function StudentProfile({ self = false }) {
               <div className="text-center">
                 <QrImage token={s.qr_token} size={96} />
                 <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-keen-muted">Attendance QR</p>
-                {!self && (
-                  <Link to={`/attendance/cards?student=${s.roster_id}`} className="text-[11px] font-bold text-keen-cyanDark hover:underline">
-                    Print ID card
-                  </Link>
+                {isAdmin && (
+                  <div className="mt-1 flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] font-bold text-keen-cyanDark">
+                    <button type="button" onClick={() => cardPdf(true)} className="hover:underline">Print card</button>
+                    <button type="button" onClick={() => cardPdf(false)} className="hover:underline">Download card</button>
+                    <Link to={`/attendance/cards?student=${s.roster_id}`} className="hover:underline">Edit / picture</Link>
+                  </div>
                 )}
               </div>
             )}

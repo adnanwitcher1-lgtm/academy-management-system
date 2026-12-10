@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import StudentRoster, StudentProfile, TeacherProfile
+from .models import CustomCard, StudentRoster, StudentProfile, TeacherProfile
 
 User = get_user_model()
 
@@ -233,6 +233,10 @@ class TeacherProfileSerializer(serializers.ModelSerializer):
     is_active = serializers.BooleanField(source="user.is_active", required=False)
     assigned_lectures = serializers.SerializerMethodField()
     date_joined = serializers.DateTimeField(source="user.date_joined", read_only=True)
+    photo_url = serializers.SerializerMethodField(read_only=True)
+
+    def get_photo_url(self, obj):
+        return obj.photo.url if obj.photo else None
 
     def get_assigned_lectures(self, obj):
         from academics.models import Subject
@@ -254,7 +258,9 @@ class TeacherProfileSerializer(serializers.ModelSerializer):
             "id", "username", "first_name", "last_name", "email", "phone_number",
             "subject_specialization", "cnic", "address", "joining_date", "salary",
             "shift_start", "shift_end", "is_active", "assigned_lectures", "date_joined",
+            "designation", "qr_token", "photo_url",
         ]
+        read_only_fields = ["qr_token"]
 
     def update(self, instance, validated_data):
         user_data = validated_data.pop("user", {})
@@ -315,3 +321,14 @@ class StudentRosterManageSerializer(serializers.ModelSerializer):
                 account.user.save(update_fields=["password", "must_change_password"])
 
         return instance
+
+class CustomCardSerializer(serializers.ModelSerializer):
+    photo_url = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = CustomCard
+        fields = ["id", "name", "designation", "detail", "id_number", "qr_token", "photo_url"]
+        read_only_fields = ["qr_token"]
+
+    def get_photo_url(self, obj):
+        return obj.photo.url if obj.photo else None
