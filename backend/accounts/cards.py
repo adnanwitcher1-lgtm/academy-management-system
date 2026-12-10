@@ -114,15 +114,15 @@ def draw_card(c, x, y, card):
     c.clipPath(clip, stroke=0, fill=0)
 
     # header: logo + academy name
-    head_h = 11 * mm
+    head_h = 12 * mm
     c.setFillColor(TEAL)
     c.rect(x, y + CARD_H - head_h, CARD_W, head_h, stroke=0, fill=1)
     c.setFillColor(colors.white)
-    c.circle(x + 6.8 * mm, y + CARD_H - head_h / 2, 4.2 * mm, stroke=0, fill=1)
+    c.circle(x + 7.5 * mm, y + CARD_H - head_h / 2, 5 * mm, stroke=0, fill=1)
     if LOGO.exists():
-        c.drawImage(str(LOGO), x + 2.8 * mm, y + CARD_H - head_h / 2 - 4 * mm, 8 * mm, 8 * mm, mask="auto", preserveAspectRatio=True)
+        c.drawImage(str(LOGO), x + 2.5 * mm, y + CARD_H - head_h / 2 - 5 * mm, 10 * mm, 10 * mm, mask="auto", preserveAspectRatio=True)
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(x + 13 * mm, y + CARD_H - head_h / 2 - 1.2 * mm, ACADEMY_NAME)
+    c.drawCentredString(x + CARD_W / 2, y + CARD_H - head_h / 2 - 1.3 * mm, ACADEMY_NAME)
 
     # footer line + address line above it
     foot_h = 4.6 * mm
