@@ -18,6 +18,8 @@ from rest_framework.views import APIView
 
 from config.pdf_common import ACADEMY_NAME, ADDRESS, LOGO
 
+LOGO_ROUND = LOGO.with_name("keen-logo-round.png")
+
 from .models import CustomCard, StudentRoster, TeacherProfile
 from .permissions import IsAdmin
 from .serializers import CustomCardSerializer
@@ -113,16 +115,18 @@ def draw_card(c, x, y, card):
     clip.roundRect(x, y, CARD_W, CARD_H, 3 * mm)
     c.clipPath(clip, stroke=0, fill=0)
 
-    # header: logo + academy name
+    # header: round logo + academy name, together in the middle
     head_h = 12 * mm
     c.setFillColor(TEAL)
     c.rect(x, y + CARD_H - head_h, CARD_W, head_h, stroke=0, fill=1)
-    c.setFillColor(colors.white)
-    c.circle(x + 7.5 * mm, y + CARD_H - head_h / 2, 5 * mm, stroke=0, fill=1)
-    if LOGO.exists():
-        c.drawImage(str(LOGO), x + 2.5 * mm, y + CARD_H - head_h / 2 - 5 * mm, 10 * mm, 10 * mm, mask="auto", preserveAspectRatio=True)
+    logo_d, gap = 10 * mm, 2.5 * mm
     c.setFont("Helvetica-Bold", 10)
-    c.drawCentredString(x + CARD_W / 2, y + CARD_H - head_h / 2 - 1.3 * mm, ACADEMY_NAME)
+    text_w = stringWidth(ACADEMY_NAME, "Helvetica-Bold", 10)
+    left = x + (CARD_W - (logo_d + gap + text_w)) / 2
+    if LOGO_ROUND.exists():
+        c.drawImage(str(LOGO_ROUND), left, y + CARD_H - head_h / 2 - logo_d / 2, logo_d, logo_d, mask="auto")
+    c.setFillColor(colors.white)
+    c.drawString(left + logo_d + gap, y + CARD_H - head_h / 2 - 1.3 * mm, ACADEMY_NAME)
 
     # footer line + address line above it
     foot_h = 4.6 * mm

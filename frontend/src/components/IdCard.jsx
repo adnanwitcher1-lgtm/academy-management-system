@@ -11,7 +11,7 @@ export default function IdCard({ card }) {
   return (
     <div className="qc-card">
       <div className="qc-top">
-        <img src="/keen-logo.png" alt="" />
+        <img src="/keen-logo-round.png" alt="" />
         <b>{ACADEMY_NAME}</b>
       </div>
       <div className="qc-body">
@@ -37,8 +37,8 @@ export default function IdCard({ card }) {
 export const ID_CARD_CSS = `
 .qc-sheet { display: grid; grid-template-columns: repeat(auto-fill, 85.6mm); gap: 4mm; justify-content: start; margin-top: 8px; }
 .qc-card { width: 85.6mm; height: 54mm; box-sizing: border-box; border: 0.3mm solid #0A8F94; border-radius: 3mm; overflow: hidden; background: #fff; display: flex; flex-direction: column; font-family: Arial, Helvetica, sans-serif; color: #1c2530; }
-.qc-top { position: relative; display: flex; align-items: center; justify-content: center; background: #0A8F94; color: #fff; height: 12mm; flex: none; }
-.qc-top img { position: absolute; left: 2.5mm; top: 1mm; height: 10mm; width: 10mm; border-radius: 50%; background: #fff; }
+.qc-top { display: flex; align-items: center; justify-content: center; gap: 2.5mm; background: #0A8F94; color: #fff; height: 12mm; flex: none; }
+.qc-top img { height: 10mm; width: 10mm; }
 .qc-top b { font-size: 10pt; letter-spacing: .02em; line-height: 1.1; }
 .qc-body { flex: 1; min-height: 0; display: flex; align-items: center; gap: 3mm; padding: 0 2.8mm; }
 .qc-photo { width: 21mm; height: 26mm; flex: none; border: 0.3mm solid #d9e2ec; border-radius: 1.5mm; overflow: hidden; background: #eef2f6; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #94a3b8; font-size: 16pt; }
