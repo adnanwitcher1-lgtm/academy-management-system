@@ -345,3 +345,30 @@ class CardTests(TestCase):
         r = self.api.get("/api/auth/cards/pdf/?student=" + ",".join(map(str, ids)))
         self.assertEqual(r.status_code, 200)
         self.assertGreaterEqual(r.content.count(b"/Type /Page\n"), 2)
+
+
+class CustomCardExtraTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        from .factories import make_admin
+
+        self.api = APIClient()
+        self.api.force_authenticate(make_admin())
+
+    def test_extra_fields_are_saved_cleaned_and_limited(self):
+        r = self.api.post("/api/auth/cards/custom/", {
+            "name": "Mr Guest",
+            "extra": [{"label": " Blood group ", "value": "B+"}, {"label": "", "value": ""}, {"label": "Phone", "value": "0300"}],
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.data["extra"], [{"label": "Blood group", "value": "B+"}, {"label": "Phone", "value": "0300"}])
+        too_many = [{"label": str(i), "value": "x"} for i in range(7)]
+        self.assertEqual(self.api.post("/api/auth/cards/custom/", {"name": "X", "extra": too_many}, format="json").status_code, 400)
+        self.assertEqual(self.api.post("/api/auth/cards/custom/", {"name": "X", "extra": "nope"}, format="json").status_code, 400)
+
+    def test_extra_fields_print_on_the_card_pdf(self):
+        r = self.api.post("/api/auth/cards/custom/", {"name": "Mr Guest", "designation": "Driver", "extra": [{"label": "Route", "value": "North"}]}, format="json")
+        pdf = self.api.get(f"/api/auth/cards/pdf/?custom={r.data['id']}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.content.startswith(b"%PDF"))

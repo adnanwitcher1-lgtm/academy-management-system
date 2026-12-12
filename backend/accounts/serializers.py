@@ -327,8 +327,26 @@ class CustomCardSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CustomCard
-        fields = ["id", "name", "designation", "detail", "id_number", "qr_token", "photo_url"]
+        fields = ["id", "name", "designation", "detail", "id_number", "extra", "qr_token", "photo_url"]
         read_only_fields = ["qr_token"]
+
+    def validate_extra(self, value):
+        """Extra lines the admin adds by hand: [{label, value}]; blank rows are dropped."""
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Extra fields must be a list.")
+        cleaned = []
+        for row in value:
+            if not isinstance(row, dict):
+                raise serializers.ValidationError("Each extra field needs a label and a value.")
+            label = str(row.get("label") or "").strip()[:40]
+            text = str(row.get("value") or "").strip()[:80]
+            if label or text:
+                cleaned.append({"label": label, "value": text})
+        if len(cleaned) > 6:
+            raise serializers.ValidationError("Use at most 6 extra fields; more will not fit on the card.")
+        return cleaned
 
     def get_photo_url(self, obj):
         return obj.photo.url if obj.photo else None

@@ -11,7 +11,7 @@ from academics.models import SchoolClass, Subject
 from accounts.models import CustomCard, StudentProfile, TeacherProfile
 
 from .holidays import clear_holiday_rows, holiday_map, holiday_title, mark_holiday_for_students
-from .models import AcademySettings, AttendanceEntry, Holiday, TeacherAttendance
+from .models import AcademySettings, AttendanceEntry, Holiday, StaffAttendance, TeacherAttendance
 from .timing import late_cutoff, minutes_between, rules, run_auto_absent
 
 # What a teacher or admin may mark by hand. "holiday" is only ever set automatically.
@@ -590,19 +590,29 @@ def _person_custom(card):
         "kind": "custom",
         "id": card.id,
         "name": card.name,
-        "designation": card.designation,
+        "designation": card.designation or "Staff",
         "detail": card.detail,
         "photo_url": card.photo.url if card.photo else None,
     }
 
 
-def _apply_scan(model, lookup, defaults, now, start, end, grace, marked_by):
-    """Check a person in, or out. Returns (action, entry, minutes_late, minutes_early)."""
+def _apply_scan(model, lookup, defaults, now, start, end, grace, marked_by, force=None):
+    """Check a person in, or out. `force` is None (decide from today's record), "in" or "out".
+
+    Returns (action, entry, minutes_late, minutes_early); action is in / out / already / no_checkin."""
     entry = model.objects.filter(**lookup).first()
-    if entry and entry.status in ("present", "late"):
-        last = entry.check_out_at or entry.marked_at
-        if (now - last).total_seconds() < MIN_GAP_SECONDS:
-            return "already", entry, None, None
+    present = bool(entry and entry.status in ("present", "late"))
+
+    if force == "out" and not present:
+        return "no_checkin", entry, None, None
+    if force == "in" and present:
+        return "already", entry, None, None
+
+    if present:  # a second scan (or an explicit "out")
+        if force is None:
+            last = entry.check_out_at or entry.marked_at
+            if (now - last).total_seconds() < MIN_GAP_SECONDS:
+                return "already", entry, None, None
         entry.check_out_at = now
         entry.left_early = bool(end and now.time() < end)
         entry.save(update_fields=["check_out_at", "left_early"])
@@ -645,10 +655,7 @@ class AttendanceScanView(APIView):
             return self._teacher(request, teacher)
         card = CustomCard.objects.filter(qr_token=code).first()
         if card:
-            return Response({
-                "ok": True, "kind": "custom", "action": "verified", "already": False, "status": "verified",
-                "time": _fmt_time(_local_now()), "student": _person_custom(card), "person": _person_custom(card),
-            })
+            return self._staff(request, card)
         return Response({"ok": False, "detail": "This QR code is not recognised."}, status=404)
 
     def _answer(self, person, action, entry, late, early):
@@ -682,23 +689,51 @@ class AttendanceScanView(APIView):
         )
         return self._answer(person, action, entry, late, early)
 
-    def _teacher(self, request, teacher):
-        if not teacher.user.is_active:
-            return Response({"ok": False, "detail": "This teacher's account is not active."}, status=400)
+    # Teachers and staff do not toggle automatically: the first call (no "action") only identifies the person and
+    # says what is already recorded today; the page then shows Check-in / Check-out and sends {"action": "in"|"out"}.
+    def _staff_flow(self, request, person, model, lookup, defaults, start, end, grace, label):
         now = _local_now()
-        person = _person_teacher(teacher)
         closed = holiday_title(now.date())
         if closed:
             return Response({"ok": False, "detail": f"Today is a holiday ({closed}).", "student": person}, status=400)
-        start, end, grace = rules(teacher)
-        action, entry, late, early = _apply_scan(
-            TeacherAttendance, {"teacher": teacher, "date": now.date()}, {}, now, start, end, grace, request.user,
-        )
+        force = request.data.get("action")
+        if force not in ("in", "out"):
+            entry = model.objects.filter(**lookup).first()
+            present = bool(entry and entry.status in ("present", "late"))
+            return Response({
+                "ok": True, "kind": person["kind"], "action": "choose", "already": False, "student": person, "person": person,
+                "today": {
+                    "checked_in": present, "status": entry.status if present else None,
+                    "time": _fmt_time(entry.marked_at) if present else "",
+                    "check_out": _fmt_time(entry.check_out_at) if present else "",
+                    "left_early": bool(present and entry.left_early),
+                },
+            })
+        action, entry, late, early = _apply_scan(model, lookup, defaults, now, start, end, grace, request.user, force=force)
+        if action == "no_checkin":
+            return Response({"ok": False, "detail": f"{person['name']} has not checked in today.", "student": person}, status=400)
         return self._answer(person, action, entry, late, early)
+
+    def _teacher(self, request, teacher):
+        if not teacher.user.is_active:
+            return Response({"ok": False, "detail": "This teacher's account is not active."}, status=400)
+        start, end, grace = rules(teacher)
+        return self._staff_flow(
+            request, _person_teacher(teacher), TeacherAttendance,
+            {"teacher": teacher, "date": _local_now().date()}, {}, start, end, grace, "teacher",
+        )
+
+    def _staff(self, request, card):
+        start, end, grace = rules()
+        return self._staff_flow(
+            request, _person_custom(card), StaffAttendance,
+            {"card": card, "date": _local_now().date()}, {}, start, end, grace, "staff",
+        )
 
 
 class AttendanceScansTodayView(APIView):
-    """Today's QR scans, newest first. Optional ?school_class=ID (students only)."""
+    """Today's QR scans, newest first. ?group=student (default) or ?group=staff (teachers and other cards).
+    Optional ?school_class=ID narrows the students."""
 
     permission_classes = [permissions.IsAuthenticated]
 
@@ -706,26 +741,33 @@ class AttendanceScansTodayView(APIView):
         if request.user.role not in ("admin", "teacher", "hod", "staff"):
             return _deny("Only staff can see scans.")
         today = _local_now().date()
-        qs = AttendanceEntry.objects.select_related(
-            "student__student_profile__roster_entry__school_class"
-        ).filter(date=today, status__in=["present", "late"], note="QR scan")
-        raw = request.query_params.get("school_class")
-        if str(raw or "").isdigit():
-            qs = qs.filter(school_class_id=int(raw))
-        if request.user.role == "teacher":
-            qs = qs.filter(school_class_id__in=_teacher_class_ids(request.user))
+        group = request.query_params.get("group", "student")
         rows = []
-        for e in qs:
-            profile = getattr(e.student, "student_profile", None)
-            roster = getattr(profile, "roster_entry", None) if profile else None
-            if not roster:
-                continue
-            rows.append(self._row(_person_student(roster, e.student), e))
-        if request.user.role != "teacher" and not str(raw or "").isdigit():
+        if group == "staff":
+            if request.user.role == "teacher":
+                return Response({"date": today.isoformat(), "count": 0, "results": []})
             for e in TeacherAttendance.objects.select_related("teacher__user").filter(
                 date=today, status__in=["present", "late"], note="QR scan"
             ):
                 rows.append(self._row(_person_teacher(e.teacher), e))
+            for e in StaffAttendance.objects.select_related("card").filter(
+                date=today, status__in=["present", "late"], note="QR scan"
+            ):
+                rows.append(self._row(_person_custom(e.card), e))
+        else:
+            qs = AttendanceEntry.objects.select_related(
+                "student__student_profile__roster_entry__school_class"
+            ).filter(date=today, status__in=["present", "late"], note="QR scan")
+            raw = request.query_params.get("school_class")
+            if str(raw or "").isdigit():
+                qs = qs.filter(school_class_id=int(raw))
+            if request.user.role == "teacher":
+                qs = qs.filter(school_class_id__in=_teacher_class_ids(request.user))
+            for e in qs:
+                profile = getattr(e.student, "student_profile", None)
+                roster = getattr(profile, "roster_entry", None) if profile else None
+                if roster:
+                    rows.append(self._row(_person_student(roster, e.student), e))
         rows.sort(key=lambda r: r["_at"], reverse=True)
         for r in rows:
             r.pop("_at")

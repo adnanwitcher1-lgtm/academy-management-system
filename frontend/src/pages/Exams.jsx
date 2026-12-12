@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { ACADEMY_ADDRESS, ADDRESS_STYLE } from "../lib/academy";
 import { api, downloadPdf, pdfPaths } from "../lib/api";
+import { printLandscape } from "../lib/print";
 import {
   AddButton,
   AppShell,
@@ -1137,7 +1139,10 @@ export default function Exams() {
             <ModeTab active={resultsMode === "exam"} onClick={() => switchMode("exam")}>By exam</ModeTab>
             <ModeTab active={resultsMode === "class"} onClick={() => switchMode("class")}>By class</ModeTab>
             <ModeTab active={resultsMode === "student"} onClick={() => switchMode("student")}>By student</ModeTab>
-            <div className="ml-auto pb-1.5">
+            <div className="ml-auto flex gap-2 pb-1.5">
+              <Link to="/exams/mark-sheet" className="rounded-lg border border-keen-border bg-white px-4 py-2 text-sm font-bold text-keen-charcoal hover:bg-slate-50">
+                Mark sheet (print)
+              </Link>
               <Button onClick={openBulk} className="px-4 py-2 text-sm font-bold">
                 + Enter marks for whole class
               </Button>
@@ -1208,7 +1213,7 @@ export default function Exams() {
                 </FormItem>
 
                 {classRows.length > 0 && (
-                  <Button onClick={() => window.print()} className="px-4 py-2.5 text-sm">
+                  <Button onClick={printLandscape} className="px-4 py-2.5 text-sm">
                     Print class results
                   </Button>
                 )}
@@ -1235,10 +1240,11 @@ export default function Exams() {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
+                    <div className="rs-printhead hidden print:flex"><img src="/keen-logo-round.png" alt="" /><div><b>KEEN EVENING COACHING</b><span>{ACADEMY_ADDRESS}</span></div></div>
                     <h2 className="hidden px-5 pt-5 text-lg font-bold text-keen-charcoal print:block">
                       {selectedClassLabel ? labelOf(selectedClassLabel) : "Class"} — All subjects
                     </h2>
-                    <table className="w-full text-left text-sm">
+                    <table className="rs-wide w-full text-left text-sm">
                       <thead>
                         <tr className="bg-keen-charcoal text-xs font-extrabold uppercase tracking-wider text-white print:bg-white print:text-keen-charcoal print:border-b-2 print:border-keen-charcoal">
                           <th className="px-5 py-4">Roll no.</th>
@@ -1316,7 +1322,7 @@ export default function Exams() {
                     + Add Mark
                   </Button>
                   {rows.length > 0 && (
-                    <Button onClick={() => window.print()} className="px-4 py-2.5 text-sm">
+                    <Button onClick={printLandscape} className="px-4 py-2.5 text-sm">
                       {resultView === "all" ? "Print full results" : `Print ${resultView} results`}
                     </Button>
                   )}
@@ -1344,10 +1350,11 @@ export default function Exams() {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
+                    <div className="rs-printhead hidden print:flex"><img src="/keen-logo-round.png" alt="" /><div><b>KEEN EVENING COACHING</b><span>{ACADEMY_ADDRESS}</span></div></div>
                     <h2 className="hidden px-5 pt-5 text-lg font-bold text-keen-charcoal print:block">
                       {resultsExam?.name} — {prettyDate(resultsExam?.date)}
                     </h2>
-                    <table className="w-full text-left text-sm">
+                    <table className="rs-wide w-full text-left text-sm">
                       <thead>
                         <tr className="bg-keen-charcoal text-xs font-extrabold uppercase tracking-wider text-white print:bg-white print:text-keen-charcoal print:border-b-2 print:border-keen-charcoal">
                           <th className="px-5 py-4">Roll no.</th>
@@ -1654,8 +1661,18 @@ const sheetCss = `
 .rs-remarks span { font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5d6b7a; }
 .rs-sign { display: flex; justify-content: space-between; gap: 24px; }
 .rs-sign span { flex: 1; padding-top: 6px; border-top: 1px solid #1c2530; text-align: center; font-size: .82rem; }
+.rs-printhead { align-items: center; justify-content: center; gap: 10px; padding: 6px 0 2px; }
+.rs-printhead img { height: 44px; width: 44px; }
+.rs-printhead div { display: flex; flex-direction: column; }
+.rs-printhead b { font-size: 20px; letter-spacing: .02em; }
+.rs-printhead span { font-size: 9px; color: #444; }
 @media print {
   @page { size: A4; margin: 15mm; }
+  .rs-wide { font-size: 10.5px !important; width: 100% !important; }
+  .rs-wide th, .rs-wide td { padding: 4px 6px !important; }
+  .rs-wide th { font-size: 9.5px !important; }
+  .rs-wide span { padding: 1px 6px !important; font-size: 10px !important; }
+  .rs-printable .overflow-x-auto { overflow: visible !important; }
   body * { visibility: hidden; }
   .rs-sheet, .rs-sheet *, .rs-printable, .rs-printable * { visibility: visible; }
   .rs-sheet { position: absolute; left: 0; top: 0; width: 100%; border: 0; border-top: 6px solid #0A8F94; border-radius: 0; padding: 12px 0 0; }

@@ -90,7 +90,10 @@ function toCustom(k) {
     key: "custom:" + k.id, kind: "custom", id: k.id, name: k.name, photo_url: k.photo_url, token: k.qr_token,
     sort: ["", k.name], search: [k.name, k.designation, k.detail],
     sub: k.designation,
-    lines: [{ text: k.designation, bold: true }, { text: k.detail }, { text: k.id_number ? "ID: " + k.id_number : "" }],
+    lines: [
+      { text: k.designation, bold: true }, { text: k.detail }, { text: k.id_number ? "ID: " + k.id_number : "" },
+      ...(k.extra || []).map((x) => ({ text: x.label && x.value ? x.label + ": " + x.value : x.value || x.label })),
+    ],
     raw: k,
   };
 }
@@ -167,8 +170,33 @@ function EditModal({ card, kind, onClose, onSaved }) {
     const src = card?.raw || {};
     return Object.fromEntries(FIELDS[kind].map(([k]) => [k, src[k] ?? ""]));
   });
+  const [extra, setExtra] = useState(() => (card?.raw?.extra || []).map((x) => ({ ...x })));
+  const [photo, setPhoto] = useState(null); // { blob, url } picked but not yet saved
+  const [camera, setCamera] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+
+  useEffect(() => () => { if (photo?.url) URL.revokeObjectURL(photo.url); }, [photo]);
+
+  const setExtraAt = (i, key, value) => setExtra((list) => list.map((x, j) => (j === i ? { ...x, [key]: value } : x)));
+
+  function takePhoto(blob) {
+    setPhoto({ blob, url: URL.createObjectURL(blob) });
+    setCamera(false);
+  }
+
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const img = await loadImage(file);
+      takePhoto(await toCardJpeg(img, img.naturalWidth, img.naturalHeight));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -177,7 +205,14 @@ function EditModal({ card, kind, onClose, onSaved }) {
       let saved;
       if (kind === "student") saved = await api.updateStudentRoster(card.id, form);
       else if (kind === "teacher") saved = await api.updateTeacherProfile(card.id, form);
-      else saved = isNew ? await api.createCustomCard(form) : await api.updateCustomCard(card.id, form);
+      else {
+        const body = { ...form, extra: extra.filter((x) => x.label.trim() || x.value.trim()) };
+        saved = isNew ? await api.createCustomCard(body) : await api.updateCustomCard(card.id, body);
+      }
+      if (photo?.blob) {
+        const id = kind === "custom" ? saved.id : card.id;
+        await PHOTO_API[kind].up(id, photo.blob);
+      }
       onSaved(kind, saved);
     } catch (e) {
       setError(e.message);
@@ -185,22 +220,64 @@ function EditModal({ card, kind, onClose, onSaved }) {
     }
   }
 
+  const shownPhoto = photo?.url || (card?.photo_url ? mediaUrl(card.photo_url) : "");
+
   return (
-    <Modal open title={isNew ? "New card" : "Edit card: " + titleCase(card.name)} onClose={onClose}
-      subtitle={kind === "custom" ? "A card you make by hand gets its own unique QR code." : "This also updates the " + kind + "'s record."}
-      footer={<>
-        <Button variant="secondary" onClick={onClose} className="px-4 py-2.5 text-sm">Cancel</Button>
-        <Button onClick={save} disabled={busy} className="px-5 py-2.5 text-sm font-bold">{busy ? "Saving..." : "Save"}</Button>
-      </>}>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {FIELDS[kind].map(([k, label, required]) => (
-          <FormItem key={k} label={label} required={required}>
-            <input className={INPUT_CLS} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
-          </FormItem>
-        ))}
-        <div className="sm:col-span-2"><Notice>{error}</Notice></div>
-      </div>
-    </Modal>
+    <>
+      <Modal open title={isNew ? "New card" : "Edit card: " + titleCase(card.name)} onClose={onClose}
+        subtitle={kind === "custom" ? "A card you make by hand gets its own unique QR code." : "This also updates the " + kind + "'s record."}
+        footer={<>
+          <Button variant="secondary" onClick={onClose} className="px-4 py-2.5 text-sm">Cancel</Button>
+          <Button onClick={save} disabled={busy} className="px-5 py-2.5 text-sm font-bold">{busy ? "Saving..." : "Save"}</Button>
+        </>}>
+        <div className="space-y-5">
+          <div className="flex items-center gap-4">
+            {shownPhoto
+              ? <img src={shownPhoto} alt="" className="h-28 w-[5.25rem] rounded-xl border border-keen-border object-cover object-top" />
+              : <div className="flex h-28 w-[5.25rem] items-center justify-center rounded-xl bg-slate-100 text-2xl font-extrabold text-slate-400">{initials(form.name || form.full_name || form.first_name)}</div>}
+            <div className="space-y-2">
+              <p className="text-sm font-bold text-keen-charcoal">Picture <span className="font-normal text-keen-muted">(optional, fitted to the card automatically)</span></p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={() => setCamera(true)} className="px-3 py-1.5 text-xs font-bold">Camera</Button>
+                <Button variant="secondary" onClick={() => fileRef.current?.click()} className="px-3 py-1.5 text-xs font-bold">Upload</Button>
+                {photo && <Button variant="secondary" onClick={() => setPhoto(null)} className="px-3 py-1.5 text-xs font-bold">Undo</Button>}
+              </div>
+              {photo && <p className="text-xs font-semibold text-emerald-700">The new picture is saved when you press Save.</p>}
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {FIELDS[kind].map(([k, label, required]) => (
+              <FormItem key={k} label={label} required={required}>
+                <input className={INPUT_CLS} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+              </FormItem>
+            ))}
+          </div>
+
+          {kind === "custom" && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-sm font-bold text-keen-charcoal">Your own fields <span className="font-normal text-keen-muted">(printed on the card, up to 6)</span></p>
+                <Button variant="secondary" disabled={extra.length >= 6} onClick={() => setExtra((l) => [...l, { label: "", value: "" }])} className="px-3 py-1.5 text-xs font-bold">+ Add field</Button>
+              </div>
+              {extra.length === 0 && <p className="text-xs text-keen-muted">For example: Blood group = B+, Route = North, Joining date = 1 Jan 2026.</p>}
+              <div className="space-y-2">
+                {extra.map((x, i) => (
+                  <div key={i} className="flex gap-2">
+                    <input className={INPUT_CLS + " max-w-[10rem]"} placeholder="Field name" value={x.label} onChange={(e) => setExtraAt(i, "label", e.target.value)} />
+                    <input className={INPUT_CLS} placeholder="Value" value={x.value} onChange={(e) => setExtraAt(i, "value", e.target.value)} />
+                    <button type="button" onClick={() => setExtra((l) => l.filter((_, j) => j !== i))} className="px-2 text-lg font-bold text-red-600" aria-label="Remove field">&times;</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <Notice>{error}</Notice>
+        </div>
+      </Modal>
+      {camera && <CameraModal card={{ name: form.name || form.full_name || form.first_name || "" }} onClose={() => setCamera(false)} onBlob={async (blob) => takePhoto(blob)} />}
+    </>
   );
 }
 

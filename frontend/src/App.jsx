@@ -25,6 +25,7 @@ import ClassesSubjects from "./pages/ClassesSubjects";
 import Subjects from "./pages/Subjects";
 import Exams from "./pages/Exams";
 import StudentProfile from "./pages/StudentProfile";
+import MarkSheet from "./pages/MarkSheet";
 import StudentRecords from "./pages/StudentRecords";
 import QrScanner from "./pages/QrScanner";
 import QrCards from "./pages/QrCards";
@@ -112,6 +113,14 @@ export default function App() {
             element={
               <Protected allow={["hod", "admin", "staff"]}>
                 <ClassesSubjects />
+              </Protected>
+            }
+          />
+          <Route
+            path="/exams/mark-sheet"
+            element={
+              <Protected allow={["hod", "admin", "staff"]}>
+                <MarkSheet />
               </Protected>
             }
           />

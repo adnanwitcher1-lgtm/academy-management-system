@@ -326,9 +326,9 @@ export const api = {
   saveAttendanceSettings: (payload) => request("/api/attendance/settings/", { method: "PUT", body: payload }),
 
   // ---- QR attendance ----
-  attendanceScan: (code) => request("/api/attendance/scan/", { method: "POST", body: { code } }),
-  attendanceScansToday: (schoolClass) =>
-    request("/api/attendance/scans/today/" + (schoolClass ? `?school_class=${schoolClass}` : "")),
+  attendanceScan: (code, action) =>
+    request("/api/attendance/scan/", { method: "POST", body: action ? { code, action } : { code } }),
+  attendanceScansToday: (group = "student") => request(`/api/attendance/scans/today/?group=${group}`),
 
   // ---- Student profile (one student's whole record) ----
   studentOverview: (rosterId) => request(`/api/auth/students/${rosterId}/overview/`),

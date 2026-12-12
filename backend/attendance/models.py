@@ -125,3 +125,27 @@ class AcademySettings(models.Model):
     def get(cls):
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+
+class StaffAttendance(models.Model):
+    """Daily attendance of a hand-made card holder (office staff and the like), taken by QR scan."""
+
+    class Status(models.TextChoices):
+        PRESENT = "present", "Present"
+        LATE = "late", "Late"
+        ABSENT = "absent", "Absent"
+
+    card = models.ForeignKey("accounts.CustomCard", on_delete=models.CASCADE, related_name="attendance")
+    date = models.DateField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PRESENT)
+    note = models.CharField(max_length=200, blank=True)
+    marked_at = models.DateTimeField(default=_tz.now)
+    check_out_at = models.DateTimeField(null=True, blank=True)
+    left_early = models.BooleanField(default=False)
+    marked_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="staff_attendance_marked"
+    )
+
+    class Meta:
+        unique_together = ("card", "date")
+        ordering = ["-date"]

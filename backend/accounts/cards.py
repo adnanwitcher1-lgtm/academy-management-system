@@ -175,6 +175,8 @@ def draw_card(c, x, y, card):
     for text, bold in card["lines"]:
         if not text:
             continue
+        if ty < py + 1.5 * mm:  # no room left on a crowded card
+            break
         c.setFillColor(INK if bold else MUTED)
         font = "Helvetica-Bold" if bold else "Helvetica"
         c.setFont(font, 6.8)
@@ -208,10 +210,16 @@ def _teacher_card(t):
     }
 
 
+def _extra_text(row):
+    label, value = (row.get("label") or "").strip(), (row.get("value") or "").strip()
+    return f"{label}: {value}" if label and value else (value or label)
+
+
 def _custom_card(k):
     return {
         "name": k.name, "photo": k.photo, "token": k.qr_token,
-        "lines": [(k.designation, True), (k.detail, False), (f"ID: {k.id_number}" if k.id_number else "", False)],
+        "lines": [(k.designation, True), (k.detail, False), (f"ID: {k.id_number}" if k.id_number else "", False)]
+        + [(_extra_text(row), False) for row in (k.extra or [])],
     }
 
 

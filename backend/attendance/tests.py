@@ -234,29 +234,80 @@ class TimingsTests(TestCase):
         self.assertEqual(later.data["action"], "out")
         self.assertFalse(later.data["left_early"])
 
-    def test_teacher_card_marks_teacher_with_own_shift(self):
+    def scan_as(self, code, when, action=None):
+        body = {"code": code}
+        if action:
+            body["action"] = action
+        with self._mock.patch("attendance.attendance_api._local_now", return_value=when):
+            return self.api.post("/api/attendance/scan/", body, format="json")
+
+    def test_teacher_scan_only_identifies_until_an_action_is_chosen(self):
+        from .models import TeacherAttendance
+
+        self.set_times(start="15:00", end="18:00")
+        r = self.scan_as(self.tp.qr_token, self.at(15, 5))
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual((r.data["kind"], r.data["action"]), ("teacher", "choose"))
+        self.assertFalse(r.data["today"]["checked_in"])
+        self.assertEqual(TeacherAttendance.objects.count(), 0)  # nothing recorded yet
+
+    def test_teacher_check_in_then_check_out_with_own_shift(self):
         from datetime import time
 
         from .models import TeacherAttendance
 
         self.tp.shift_start = time(14, 0)
+        self.tp.shift_end = time(17, 0)
         self.tp.save()
         self.set_times(start="15:00", end="18:00")
-        r = self.scan(self.tp.qr_token, self.at(14, 30))
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data["kind"], "teacher")
-        self.assertEqual(r.data["status"], "late")  # shift started at 14:00, not 15:00
+        r = self.scan_as(self.tp.qr_token, self.at(14, 30), "in")
+        self.assertEqual((r.data["action"], r.data["status"]), ("in", "late"))  # shift began at 14:00
         self.assertEqual(r.data["student"]["name"], "Sir Numan")
-        self.assertTrue(TeacherAttendance.objects.filter(teacher=self.tp, date=WEDNESDAY, status="late").exists())
+        again = self.scan_as(self.tp.qr_token, self.at(14, 40), "in")
+        self.assertEqual(again.data["action"], "already")
+        peek = self.scan_as(self.tp.qr_token, self.at(15, 0))
+        self.assertTrue(peek.data["today"]["checked_in"])
+        out = self.scan_as(self.tp.qr_token, self.at(16, 0), "out")
+        self.assertEqual(out.data["action"], "out")
+        self.assertTrue(out.data["left_early"])  # own shift ends 17:00
+        from django.utils import timezone
 
-    def test_custom_card_is_recognised_without_attendance(self):
+        self.assertEqual(timezone.localtime(TeacherAttendance.objects.get(teacher=self.tp).check_out_at).hour, 16)
+
+    def test_check_out_without_check_in_is_refused(self):
+        r = self.scan_as(self.tp.qr_token, self.at(16, 0), "out")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("not checked in", r.data["detail"])
+
+    def test_other_card_holder_gets_staff_attendance(self):
         from accounts.models import CustomCard
 
+        from .models import StaffAttendance
+
+        self.set_times(start="15:00", end="18:00")
         card = CustomCard.objects.create(name="Mr Guest", designation="Accountant")
-        r = self.scan(card.qr_token, self.at(15, 0))
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data["kind"], "custom")
-        self.assertEqual(AttendanceEntry.objects.count(), 0)
+        peek = self.scan_as(card.qr_token, self.at(15, 20))
+        self.assertEqual((peek.data["kind"], peek.data["action"]), ("custom", "choose"))
+        self.assertEqual(StaffAttendance.objects.count(), 0)
+        r = self.scan_as(card.qr_token, self.at(15, 20), "in")
+        self.assertEqual((r.data["action"], r.data["status"], r.data["minutes_late"]), ("in", "late", 20))
+        out = self.scan_as(card.qr_token, self.at(18, 10), "out")
+        self.assertFalse(out.data["left_early"])
+        self.assertEqual(StaffAttendance.objects.get(card=card).status, "late")
+
+    def test_today_list_is_split_into_students_and_staff(self):
+        from accounts.models import CustomCard
+
+        self.set_times(start="15:00", end="18:00")
+        card = CustomCard.objects.create(name="Mr Guest")
+        self.scan_as(self.roster.qr_token, self.at(15, 0))
+        self.scan_as(self.tp.qr_token, self.at(15, 1), "in")
+        self.scan_as(card.qr_token, self.at(15, 2), "in")
+        with self._mock.patch("attendance.attendance_api._local_now", return_value=self.at(16, 0)):
+            students = self.api.get("/api/attendance/scans/today/")
+            staff = self.api.get("/api/attendance/scans/today/?group=staff")
+        self.assertEqual([r["kind"] for r in students.data["results"]], ["student"])
+        self.assertEqual(sorted(r["kind"] for r in staff.data["results"]), ["custom", "teacher"])
 
     def test_auto_absent_marks_only_finished_working_days(self):
         from datetime import date as d

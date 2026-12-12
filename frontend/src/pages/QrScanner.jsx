@@ -3,7 +3,6 @@ import jsQR from "jsqr";
 import { api, mediaUrl } from "../lib/api";
 import { AppShell, Button, INPUT_CLS } from "../components/ui";
 import AttendanceTimings from "../components/AttendanceTimings";
-import { useAuth } from "../lib/auth";
 
 /* Gate scanner: the student shows their QR card, the camera reads it, attendance is marked with the arrival time.
    A USB barcode/QR scanner also works: click the box below the camera and scan (it types the code and presses Enter). */
@@ -17,7 +16,6 @@ const STATUS_TONE = {
 
 // One line saying what the scan did: arrived / left / already marked.
 function ScanLine({ r }) {
-  if (r.kind === "custom") return <p className="mt-2 text-lg font-bold text-sky-700">Card recognised (no attendance for this card).</p>;
   if (r.action === "out") {
     return (
       <p className={"mt-2 text-lg font-bold " + (r.left_early ? "text-amber-700" : "text-emerald-700")}>
@@ -81,16 +79,26 @@ export default function QrScanner() {
   const [recent, setRecent] = useState([]);
   const [manual, setManual] = useState("");
   const [timings, setTimings] = useState(false);
-  const { role } = useAuth();
+  const [side, setSide] = useState("student"); // which list is shown: "student" or "staff" (teachers and other cards)
+  const [pendingCode, setPendingCode] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const sideRef = useRef("student");
 
   const loadRecent = useCallback(async () => {
     try {
-      const data = await api.attendanceScansToday();
+      const data = await api.attendanceScansToday(sideRef.current);
       setRecent(data.results || []);
     } catch {
       /* the list is a convenience; the scan itself still works */
     }
   }, []);
+
+  const showSide = useCallback((next) => {
+    sideRef.current = next;
+    setSide(next);
+    setRecent([]);
+    loadRecent();
+  }, [loadRecent]);
 
   useEffect(() => {
     loadRecent();
@@ -104,15 +112,25 @@ export default function QrScanner() {
     try {
       const res = await api.attendanceScan(code);
       setResult(res);
+      setPendingCode(res.action === "choose" ? code : "");
+      // Jump to the side that this card belongs to.
+      const next = res.kind === "student" ? "student" : "staff";
+      if (next !== sideRef.current) showSide(next);
       beep(true);
       loadRecent();
     } catch (e) {
-      setResult({ ok: false, detail: e.message, student: e.payload?.student });
+      const who = e.payload?.student;
+      setResult({ ok: false, detail: e.message, student: who });
+      setPendingCode("");
+      if (who) {
+        const next = who.kind === "student" ? "student" : "staff";
+        if (next !== sideRef.current) showSide(next);
+      }
       beep(false);
     } finally {
       setTimeout(() => { busyRef.current = false; }, 700);
     }
-  }, [loadRecent]);
+  }, [loadRecent, showSide]);
 
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(frameRef.current);
@@ -178,12 +196,31 @@ export default function QrScanner() {
     handleCode(code);
   }
 
+  async function choose(action) {
+    if (!pendingCode || choosing) return;
+    setChoosing(true);
+    try {
+      const res = await api.attendanceScan(pendingCode, action);
+      setResult(res);
+      setPendingCode("");
+      beep(true);
+      loadRecent();
+    } catch (e) {
+      setResult({ ok: false, detail: e.message, student: e.payload?.student });
+      setPendingCode("");
+      beep(false);
+    } finally {
+      setChoosing(false);
+    }
+  }
+
   const ok = result?.ok;
+  const choose_ = ok && result.action === "choose";
   return (
     <AppShell
       badge="Attendance"
       title="QR attendance"
-      subtitle="Scan a card once to mark arrival, and again later to mark leaving. Name, photo and time appear here."
+      subtitle="Students are marked by a scan (arrival, then leaving). For a teacher or staff card you choose Check-in or Check-out."
       action={<Button variant="secondary" onClick={() => setTimings(true)} className="px-4 py-2 text-sm font-bold">Timings</Button>}
     >
       <div className="grid gap-5 lg:grid-cols-2">
@@ -226,7 +263,7 @@ export default function QrScanner() {
           <div
             className={
               "min-h-[11rem] rounded-2xl border-2 p-5 shadow-sm " +
-              (!result ? "border-dashed border-keen-border bg-white" : ok ? "border-emerald-400 bg-emerald-50" : "border-red-300 bg-red-50")
+              (!result ? "border-dashed border-keen-border bg-white" : choose_ ? "border-sky-400 bg-sky-50" : ok ? "border-emerald-400 bg-emerald-50" : "border-red-300 bg-red-50")
             }
             aria-live="polite"
           >
@@ -245,7 +282,20 @@ export default function QrScanner() {
                       </p>
                     </>
                   )}
-                  {ok ? <ScanLine r={result} /> : <p className="mt-2 text-lg font-bold text-red-700">{result.detail}</p>}
+                  {choose_ ? (
+                    <div className="mt-3">
+                      {result.today?.checked_in && (
+                        <p className="mb-2 text-sm font-semibold text-keen-muted">
+                          Checked in at {result.today.time}
+                          {result.today.check_out ? ", checked out at " + result.today.check_out : ""}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <Button onClick={() => choose("in")} disabled={choosing} className="px-6 py-3 text-base font-extrabold">Check-in</Button>
+                        <Button variant="secondary" onClick={() => choose("out")} disabled={choosing || !result.today?.checked_in} className="px-6 py-3 text-base font-extrabold">Check-out</Button>
+                      </div>
+                    </div>
+                  ) : ok ? <ScanLine r={result} /> : <p className="mt-2 text-lg font-bold text-red-700">{result.detail}</p>}
                 </div>
               </div>
             )}
@@ -253,17 +303,25 @@ export default function QrScanner() {
 
           <div className="overflow-hidden rounded-2xl border border-keen-border bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-keen-border px-4 py-3">
-              <h3 className="text-sm font-extrabold text-keen-charcoal">Scanned today ({recent.length})</h3>
+              <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+                {[["student", "Students"], ["staff", "Teachers & staff"]].map(([id, label]) => (
+                  <button key={id} type="button" onClick={() => showSide(id)}
+                    className={"rounded-md px-3 py-1.5 text-xs font-bold " + (side === id ? "bg-white text-keen-charcoal shadow-sm" : "text-keen-muted hover:text-keen-charcoal")}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <h3 className="text-sm font-extrabold text-keen-charcoal">Today: {recent.length}</h3>
               <button type="button" onClick={loadRecent} className="text-xs font-bold text-[#0A8F94] hover:underline">Refresh</button>
             </div>
             <div className="max-h-[26rem] divide-y divide-keen-border overflow-y-auto">
-              {recent.length === 0 && <p className="p-6 text-center text-sm text-keen-muted">No card has been scanned yet today.</p>}
+              {recent.length === 0 && <p className="p-6 text-center text-sm text-keen-muted">{side === "student" ? "No student has been scanned yet today." : "No teacher or staff card has been used yet today."}</p>}
               {recent.map((p) => (
                 <div key={p.kind + p.id} className="flex items-center gap-3 px-4 py-2.5">
                   <Face person={p} size={40} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-keen-charcoal">{p.name}</p>
-                    <p className="text-xs text-keen-muted">{p.kind === "teacher" ? p.designation || "Teacher" : p.class_label + " - Roll " + p.roll_no}</p>
+                    <p className="text-xs text-keen-muted">{p.kind === "student" ? p.class_label + " - Roll " + p.roll_no : p.designation || "Staff"}</p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-bold text-keen-charcoal">{p.time}{p.check_out ? " - " + p.check_out : ""}</p>

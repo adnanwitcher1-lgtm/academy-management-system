@@ -92,6 +92,7 @@ class CustomCard(models.Model):
     id_number = models.CharField(max_length=40, blank=True)
     qr_token = models.CharField(max_length=32, unique=True, default=new_qr_token, editable=False)
     photo = models.ImageField(upload_to="card_photos/", null=True, blank=True)
+    extra = models.JSONField(default=list, blank=True, help_text="Extra [{label, value}] lines printed on the card.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

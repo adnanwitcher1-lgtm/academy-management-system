@@ -9,8 +9,12 @@ class SchoolClassSerializer(serializers.ModelSerializer):
 
 
 class SubjectSerializer(serializers.ModelSerializer):
-    teacher_name = serializers.CharField(source="teacher.username", read_only=True)
+    teacher_name = serializers.SerializerMethodField()
     school_class_name = serializers.SerializerMethodField()
+
+    def get_teacher_name(self, obj):
+        t = obj.teacher
+        return (t.get_full_name() or t.username) if t else None
 
     class Meta:
         model = Subject
