@@ -327,7 +327,7 @@ class CustomCardSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CustomCard
-        fields = ["id", "name", "designation", "detail", "id_number", "extra", "qr_token", "photo_url"]
+        fields = ["id", "kind", "name", "father_name", "class_label", "designation", "detail", "id_number", "extra", "qr_token", "photo_url"]
         read_only_fields = ["qr_token"]
 
     def validate_extra(self, value):

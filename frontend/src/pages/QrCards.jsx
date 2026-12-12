@@ -86,14 +86,17 @@ function toTeacher(t) {
   };
 }
 function toCustom(k) {
+  const kind = k.kind || "other";
+  const extras = (k.extra || []).map((x) => ({ text: x.label && x.value ? x.label + ": " + x.value : x.value || x.label }));
+  const lines =
+    kind === "student"
+      ? [{ text: k.father_name ? "S/D of " + titleCase(k.father_name) : "" }, { text: k.class_label ? "Class: " + k.class_label : "" }, { text: k.id_number ? "Roll no: " + k.id_number : "", bold: true }]
+      : [{ text: k.designation, bold: true }, { text: k.detail }, { text: k.id_number ? "ID: " + k.id_number : "" }];
   return {
-    key: "custom:" + k.id, kind: "custom", id: k.id, name: k.name, photo_url: k.photo_url, token: k.qr_token,
-    sort: ["", k.name], search: [k.name, k.designation, k.detail],
-    sub: k.designation,
-    lines: [
-      { text: k.designation, bold: true }, { text: k.detail }, { text: k.id_number ? "ID: " + k.id_number : "" },
-      ...(k.extra || []).map((x) => ({ text: x.label && x.value ? x.label + ": " + x.value : x.value || x.label })),
-    ],
+    key: "custom:" + k.id, kind: "custom", cardKind: kind, id: k.id, name: k.name, photo_url: k.photo_url, token: k.qr_token,
+    sort: [kind === "student" ? k.class_label : "", k.name], search: [k.name, k.designation, k.detail, k.father_name, k.class_label, k.id_number],
+    sub: kind === "student" ? [k.class_label, k.id_number].filter(Boolean).join(" - ") : k.designation,
+    lines: [...lines, ...extras],
     raw: k,
   };
 }
@@ -162,13 +165,21 @@ const FIELDS = {
   custom: [
     ["name", "Name", true], ["designation", "Designation"], ["detail", "Phone / department (printed under it)"], ["id_number", "ID number"],
   ],
+  custom_student: [
+    ["name", "Name", true], ["father_name", "Father name"], ["class_label", "Class"], ["id_number", "Roll no"],
+  ],
+  custom_teacher: [
+    ["name", "Name", true], ["designation", "Designation"], ["detail", "Subject / phone"], ["id_number", "ID number"],
+  ],
 };
+const fieldsFor = (kind, cardKind) => (kind === "custom" && cardKind !== "other" ? FIELDS["custom_" + cardKind] : FIELDS[kind]);
 
-function EditModal({ card, kind, onClose, onSaved }) {
+function EditModal({ card, kind, cardKind = "other", onClose, onSaved }) {
   const isNew = !card;
+  const fields = fieldsFor(kind, card?.cardKind || cardKind);
   const [form, setForm] = useState(() => {
     const src = card?.raw || {};
-    return Object.fromEntries(FIELDS[kind].map(([k]) => [k, src[k] ?? ""]));
+    return Object.fromEntries(fields.map(([k]) => [k, src[k] ?? ""]));
   });
   const [extra, setExtra] = useState(() => (card?.raw?.extra || []).map((x) => ({ ...x })));
   const [photo, setPhoto] = useState(null); // { blob, url } picked but not yet saved
@@ -206,7 +217,7 @@ function EditModal({ card, kind, onClose, onSaved }) {
       if (kind === "student") saved = await api.updateStudentRoster(card.id, form);
       else if (kind === "teacher") saved = await api.updateTeacherProfile(card.id, form);
       else {
-        const body = { ...form, extra: extra.filter((x) => x.label.trim() || x.value.trim()) };
+        const body = { ...form, kind: card?.cardKind || cardKind, extra: extra.filter((x) => x.label.trim() || x.value.trim()) };
         saved = isNew ? await api.createCustomCard(body) : await api.updateCustomCard(card.id, body);
       }
       if (photo?.blob) {
@@ -224,8 +235,8 @@ function EditModal({ card, kind, onClose, onSaved }) {
 
   return (
     <>
-      <Modal open title={isNew ? "New card" : "Edit card: " + titleCase(card.name)} onClose={onClose}
-        subtitle={kind === "custom" ? "A card you make by hand gets its own unique QR code." : "This also updates the " + kind + "'s record."}
+      <Modal open title={isNew ? "New " + cardKind + " card" : "Edit card: " + titleCase(card.name)} onClose={onClose}
+        subtitle={kind === "custom" ? "A card you make by hand gets its own unique QR code. It does not change any student or teacher record." : "This also updates the " + kind + "'s record."}
         footer={<>
           <Button variant="secondary" onClick={onClose} className="px-4 py-2.5 text-sm">Cancel</Button>
           <Button onClick={save} disabled={busy} className="px-5 py-2.5 text-sm font-bold">{busy ? "Saving..." : "Save"}</Button>
@@ -248,7 +259,7 @@ function EditModal({ card, kind, onClose, onSaved }) {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            {FIELDS[kind].map(([k, label, required]) => (
+            {fields.map(([k, label, required]) => (
               <FormItem key={k} label={label} required={required}>
                 <input className={INPUT_CLS} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
               </FormItem>
@@ -296,7 +307,8 @@ export default function QrCards() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [camera, setCamera] = useState(null);
-  const [editing, setEditing] = useState(null); // {card|null, kind}
+  const [editing, setEditing] = useState(null); // {card|null, kind, cardKind}
+  const [chooser, setChooser] = useState(false); // "whose card?" step of + New card
   const [timings, setTimings] = useState(false);
   const [busyKey, setBusyKey] = useState(null);
   const fileRef = useRef(null);
@@ -320,7 +332,9 @@ export default function QrCards() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const all = tab === "student" ? students : tab === "teacher" ? teachers : customs;
+  const manual = (k) => customs.filter((c) => c.cardKind === k);
+  const lists = { student: [...students, ...manual("student")], teacher: [...teachers, ...manual("teacher")], custom: manual("other") };
+  const all = lists[tab];
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return all
@@ -393,6 +407,12 @@ export default function QrCards() {
 
   function afterEdit(kind, saved) {
     setEditing(null);
+    if (kind === "custom" && saved?.kind) {
+      setTab({ student: "student", teacher: "teacher", other: "custom" }[saved.kind] || "custom");
+      setPicked(null);
+      setSearch("");
+      setClassFilter("");
+    }
     setNotice("Card saved.");
     // Re-read the lists so every card shows exactly what is stored.
     if (kind === "custom") api.listCustomCards().then((d) => setCustoms(asList(d).map(toCustom)));
@@ -432,7 +452,7 @@ export default function QrCards() {
           {TABS.map((t) => (
             <button key={t.id} type="button" onClick={() => { setTab(t.id); setPicked(null); setSearch(""); }}
               className={"rounded-lg px-4 py-2 text-sm font-bold " + (tab === t.id ? "bg-white text-keen-charcoal shadow-sm" : "text-keen-muted hover:text-keen-charcoal")}>
-              {t.label} <span className="ml-1 text-xs font-semibold text-keen-muted">{(t.id === "student" ? students : t.id === "teacher" ? teachers : customs).length}</span>
+              {t.label} <span className="ml-1 text-xs font-semibold text-keen-muted">{lists[t.id].length}</span>
             </button>
           ))}
         </div>
@@ -452,7 +472,7 @@ export default function QrCards() {
             <input className={INPUT_CLS + " mt-1 min-w-[14rem]"} placeholder="Name, roll no, designation" value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
           {tab === "student" && onlyStudent && <Link to="/attendance/cards" className="pb-2.5 text-sm font-bold text-[#0A8F94] hover:underline">Show everyone</Link>}
-          {tab === "custom" && <Button onClick={() => setEditing({ card: null, kind: "custom" })} className="px-4 py-2.5 text-sm font-bold">+ New card</Button>}
+          <Button onClick={() => setChooser(true)} className="px-4 py-2.5 text-sm font-bold">+ New card</Button>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <span className="text-sm text-keen-muted">{chosen.length} selected, {withPhoto} of {shown.length} have a picture</span>
             <Button variant="secondary" disabled={!chosen.length} onClick={() => pdf(chosen, { open: false })} className="px-4 py-2.5 text-sm font-bold">Download PDF</Button>
@@ -489,7 +509,9 @@ export default function QrCards() {
                   </td>
                   <td className="px-3 py-2 font-semibold text-keen-charcoal">
                     {titleCase(c.name)}
+                    {c.kind === "custom" && c.cardKind !== "other" ? <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-800">Manual</span> : null}
                     {c.kind === "student" && c.sub ? <span className="block text-xs font-normal text-keen-muted">{c.sub}</span> : null}
+                    {c.kind === "custom" && c.cardKind === "student" && c.raw.father_name ? <span className="block text-xs font-normal text-keen-muted">{titleCase(c.raw.father_name)}</span> : null}
                   </td>
                   <td className="px-3 py-2">
                     {c.kind === "student" ? <>{c.raw.class_label}<span className="ml-2 font-mono text-xs text-keen-muted">{c.raw.roll_no}</span></> : c.sub}
@@ -499,7 +521,7 @@ export default function QrCards() {
                       <Button variant="secondary" disabled={busyKey === c.key} onClick={() => setCamera(c)} className="px-2.5 py-1.5 text-xs font-bold">Camera</Button>
                       <Button variant="secondary" disabled={busyKey === c.key} onClick={() => { fileFor.current = c; fileRef.current?.click(); }} className="px-2.5 py-1.5 text-xs font-bold">{busyKey === c.key ? "Saving..." : "Upload"}</Button>
                       {c.photo_url && <Button variant="secondary" disabled={busyKey === c.key} onClick={() => removePhoto(c)} className="px-2.5 py-1.5 text-xs font-bold">Remove pic</Button>}
-                      <Button variant="secondary" onClick={() => setEditing({ card: c, kind: c.kind })} className="px-2.5 py-1.5 text-xs font-bold">Edit</Button>
+                      <Button variant="secondary" onClick={() => setEditing({ card: c, kind: c.kind, cardKind: c.cardKind })} className="px-2.5 py-1.5 text-xs font-bold">Edit</Button>
                       <Button variant="secondary" onClick={() => pdf([c], { open: true })} className="px-2.5 py-1.5 text-xs font-bold">Print</Button>
                       <Button variant="secondary" onClick={() => pdf([c], { open: false })} className="px-2.5 py-1.5 text-xs font-bold">PDF</Button>
                       {c.kind === "custom" && <Button variant="secondary" onClick={() => removeCustom(c)} className="px-2.5 py-1.5 text-xs font-bold text-red-600">Delete</Button>}
@@ -524,7 +546,22 @@ export default function QrCards() {
       </div>
 
       {camera && <CameraModal card={camera} onClose={() => setCamera(null)} onBlob={async (blob) => { await savePhoto(camera, blob); setCamera(null); }} />}
-      {editing && <EditModal card={editing.card} kind={editing.kind} onClose={() => setEditing(null)} onSaved={afterEdit} />}
+      {chooser && (
+        <Modal open title="New card" subtitle="Whose card is it? The card is added to that tab." onClose={() => setChooser(false)}
+          footer={<Button variant="secondary" onClick={() => setChooser(false)} className="px-4 py-2.5 text-sm">Cancel</Button>}>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {[["student", "Student card", "Name, father name, class, roll no"], ["teacher", "Teacher card", "Name, designation, subject"], ["other", "Other card", "Office staff, guest, anyone else"]].map(([id, label, hint]) => (
+              <button key={id} type="button"
+                onClick={() => { setChooser(false); setEditing({ card: null, kind: "custom", cardKind: id }); }}
+                className="rounded-xl border border-keen-border bg-white p-4 text-left hover:border-[#0A8F94] hover:bg-[#E3FAFB]">
+                <span className="block text-base font-extrabold text-keen-charcoal">{label}</span>
+                <span className="mt-1 block text-xs text-keen-muted">{hint}</span>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {editing && <EditModal card={editing.card} kind={editing.kind} cardKind={editing.cardKind} onClose={() => setEditing(null)} onSaved={afterEdit} />}
       <AttendanceTimings open={timings} onClose={() => setTimings(false)} />
     </AppShell>
   );

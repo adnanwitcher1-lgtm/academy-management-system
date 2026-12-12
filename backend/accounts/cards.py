@@ -216,10 +216,17 @@ def _extra_text(row):
 
 
 def _custom_card(k):
+    if k.kind == "student":
+        lines = [
+            (f"S/D of {title_case(k.father_name)}" if k.father_name else "", False),
+            (f"Class: {k.class_label}" if k.class_label else "", False),
+            (f"Roll no: {k.id_number}" if k.id_number else "", True),
+        ]
+    else:
+        lines = [(k.designation, True), (k.detail, False), (f"ID: {k.id_number}" if k.id_number else "", False)]
     return {
         "name": k.name, "photo": k.photo, "token": k.qr_token,
-        "lines": [(k.designation, True), (k.detail, False), (f"ID: {k.id_number}" if k.id_number else "", False)]
-        + [(_extra_text(row), False) for row in (k.extra or [])],
+        "lines": lines + [(_extra_text(row), False) for row in (k.extra or [])],
     }
 
 

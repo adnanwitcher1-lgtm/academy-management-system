@@ -372,3 +372,26 @@ class CustomCardExtraTests(TestCase):
         pdf = self.api.get(f"/api/auth/cards/pdf/?custom={r.data['id']}")
         self.assertEqual(pdf.status_code, 200)
         self.assertTrue(pdf.content.startswith(b"%PDF"))
+
+
+class ManualCardKindTests(TestCase):
+    def test_student_and_teacher_style_cards_keep_their_own_fields(self):
+        from rest_framework.test import APIClient
+
+        from .factories import make_admin
+
+        api = APIClient()
+        api.force_authenticate(make_admin())
+        r = api.post("/api/auth/cards/custom/", {
+            "kind": "student", "name": "New Kid", "father_name": "His Father", "class_label": "9th A", "id_number": "KEEN-1",
+            "extra": [{"label": "Bus", "value": "3"}],
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((r.data["kind"], r.data["father_name"], r.data["class_label"]), ("student", "His Father", "9th A"))
+        t = api.post("/api/auth/cards/custom/", {"kind": "teacher", "name": "Sir X", "designation": "Physics"}, format="json")
+        self.assertEqual(t.data["kind"], "teacher")
+        self.assertEqual(api.post("/api/auth/cards/custom/", {"name": "Plain"}, format="json").data["kind"], "other")
+        self.assertEqual(api.post("/api/auth/cards/custom/", {"kind": "alien", "name": "X"}, format="json").status_code, 400)
+        pdf = api.get(f"/api/auth/cards/pdf/?custom={r.data['id']},{t.data['id']}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.content.startswith(b"%PDF"))

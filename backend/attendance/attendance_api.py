@@ -590,7 +590,7 @@ def _person_custom(card):
         "kind": "custom",
         "id": card.id,
         "name": card.name,
-        "designation": card.designation or "Staff",
+        "designation": card.designation or (f"Student {card.class_label}".strip() if card.kind == "student" else "Staff"),
         "detail": card.detail,
         "photo_url": card.photo.url if card.photo else None,
     }

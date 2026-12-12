@@ -86,10 +86,18 @@ class TeacherProfile(models.Model):
 class CustomCard(models.Model):
     """An ID card made by hand (office staff, a guest speaker...). Has its own unique QR code."""
 
+    class Kind(models.TextChoices):
+        STUDENT = "student", "Student"
+        TEACHER = "teacher", "Teacher"
+        OTHER = "other", "Other"
+
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.OTHER)
     name = models.CharField(max_length=120)
+    father_name = models.CharField(max_length=120, blank=True)
+    class_label = models.CharField(max_length=60, blank=True)
     designation = models.CharField(max_length=80, blank=True)
     detail = models.CharField(max_length=120, blank=True, help_text="Phone, CNIC, department... printed under the title.")
-    id_number = models.CharField(max_length=40, blank=True)
+    id_number = models.CharField(max_length=40, blank=True, help_text="Roll no for a student card.")
     qr_token = models.CharField(max_length=32, unique=True, default=new_qr_token, editable=False)
     photo = models.ImageField(upload_to="card_photos/", null=True, blank=True)
     extra = models.JSONField(default=list, blank=True, help_text="Extra [{label, value}] lines printed on the card.")
