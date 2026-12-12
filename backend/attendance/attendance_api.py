@@ -686,6 +686,7 @@ class AttendanceScanView(APIView):
         action, entry, late, early = _apply_scan(
             AttendanceEntry, {"student": user, "date": now.date()}, {"school_class": roster.school_class},
             now, start, end, grace, request.user,
+            force="in" if not AcademySettings.get().student_checkout else None,
         )
         return self._answer(person, action, entry, late, early)
 
@@ -798,6 +799,7 @@ class AcademySettingsView(APIView):
             "late_grace_minutes": cfg.late_grace_minutes,
             "auto_absent": cfg.auto_absent,
             "auto_absent_teachers": cfg.auto_absent_teachers,
+            "student_checkout": cfg.student_checkout,
             "auto_absent_since": cfg.auto_absent_since.isoformat(),
         }
 
@@ -832,7 +834,7 @@ class AcademySettingsView(APIView):
             if not 0 <= grace <= 180:
                 return _deny("Grace minutes must be between 0 and 180.", 400)
             cfg.late_grace_minutes = grace
-        for flag in ("auto_absent", "auto_absent_teachers"):
+        for flag in ("auto_absent", "auto_absent_teachers", "student_checkout"):
             if flag in d:
                 setattr(cfg, flag, bool(d.get(flag)))
         if d.get("auto_absent_since"):

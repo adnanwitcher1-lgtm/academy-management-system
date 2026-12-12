@@ -217,8 +217,17 @@ class TimingsTests(TestCase):
         self.assertEqual(r.data["status"], "late")
         self.assertEqual(r.data["minutes_late"], 25)
 
-    def test_second_scan_checks_out_and_flags_early_leaving(self):
+    def test_student_leaving_scan_is_off_unless_ticked(self):
         self.set_times(start="15:00", end="18:00")
+        self.scan(self.roster.qr_token, self.at(14, 55))
+        r = self.scan(self.roster.qr_token, self.at(17, 0))
+        self.assertEqual(r.data["action"], "already")  # no checkout recorded
+        entry = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        self.assertIsNone(entry.check_out_at)
+        self.assertFalse(entry.left_early)
+
+    def test_second_scan_checks_out_and_flags_early_leaving(self):
+        self.set_times(start="15:00", end="18:00", student_checkout=True)
         self.scan(self.roster.qr_token, self.at(14, 55))
         r = self.scan(self.roster.qr_token, self.at(17, 0))
         self.assertEqual(r.data["action"], "out")

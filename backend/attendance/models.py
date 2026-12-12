@@ -115,6 +115,9 @@ class AcademySettings(models.Model):
     late_grace_minutes = models.PositiveSmallIntegerField(default=0)
     auto_absent = models.BooleanField(default=True, help_text="Mark students with no attendance as absent after closing time.")
     auto_absent_teachers = models.BooleanField(default=False)
+    student_checkout = models.BooleanField(
+        default=False, help_text="A student's second scan marks leaving (and early going). Off: students are only checked in."
+    )
     auto_absent_since = models.DateField(default=_tz.localdate, help_text="Never back-fills days before this date.")
     last_auto_run = models.DateTimeField(null=True, blank=True)
 

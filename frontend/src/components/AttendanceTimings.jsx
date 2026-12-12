@@ -5,7 +5,7 @@ import { Button, FormItem, INPUT_CLS, Modal, Notice } from "./ui";
 
 /* Academy opening / closing time and the rules that follow from them. Only the admin can change them. */
 
-const BLANK = { start_time: "", end_time: "", late_grace_minutes: 0, auto_absent: true, auto_absent_teachers: false, auto_absent_since: "" };
+const BLANK = { start_time: "", end_time: "", late_grace_minutes: 0, auto_absent: true, auto_absent_teachers: false, student_checkout: false, auto_absent_since: "" };
 
 export default function AttendanceTimings({ open, onClose }) {
   const { role } = useAuth();
@@ -67,6 +67,13 @@ export default function AttendanceTimings({ open, onClose }) {
 
         <div className="space-y-2 rounded-xl border border-keen-border bg-slate-50 p-3 text-sm">
           <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={form.student_checkout} onChange={set("student_checkout")} disabled={!canEdit} />
+            <span>
+              <b>Track student leaving (check-out).</b> When ticked, a student's second scan marks leaving and shows "early going"
+              if it is before the off time. When not ticked, students are only checked in.
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
             <input type="checkbox" className="mt-1" checked={form.auto_absent} onChange={set("auto_absent")} disabled={!canEdit} />
             <span>
               <b>Mark absent automatically.</b> After the off time, every student with no attendance for the day becomes Absent
@@ -83,7 +90,7 @@ export default function AttendanceTimings({ open, onClose }) {
         </div>
 
         <p className="text-xs text-keen-muted">
-          First scan of the day = arrival. A later scan (at least 5 minutes after) = leaving. A teacher's own shift times, if set, are used instead of these.
+          First scan of the day = arrival. If student check-out is ticked, a later scan (at least 5 minutes after) = leaving. Teachers and staff choose Check-in or Check-out on the scanner. A teacher's own shift times, if set, are used instead of these.
           Automatic absent needs the off time to be set.
         </p>
         {!canEdit && <p className="text-xs font-semibold text-amber-700">Only the admin can change these.</p>}

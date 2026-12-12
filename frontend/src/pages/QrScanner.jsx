@@ -220,7 +220,7 @@ export default function QrScanner() {
     <AppShell
       badge="Attendance"
       title="QR attendance"
-      subtitle="Students are marked by a scan (arrival, then leaving). For a teacher or staff card you choose Check-in or Check-out."
+      subtitle="A student card is marked by one scan (arrival; a second scan marks leaving only if enabled in Timings). For a teacher or staff card you choose Check-in or Check-out."
       action={<Button variant="secondary" onClick={() => setTimings(true)} className="px-4 py-2 text-sm font-bold">Timings</Button>}
     >
       <div className="grid gap-5 lg:grid-cols-2">
