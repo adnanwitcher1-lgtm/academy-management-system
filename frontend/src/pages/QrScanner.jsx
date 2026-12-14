@@ -83,6 +83,16 @@ export default function QrScanner() {
   const [pendingCode, setPendingCode] = useState("");
   const [choosing, setChoosing] = useState(false);
   const sideRef = useRef("student");
+  // What a teacher / staff card does when scanned: check in, check out, or ask each time. Students ignore this.
+  const [mode, setModeState] = useState(() => {
+    try { return localStorage.getItem("keen.scan.mode") || "in"; } catch { return "in"; }
+  });
+  const modeRef = useRef(mode);
+  const setMode = (m) => {
+    modeRef.current = m;
+    setModeState(m);
+    try { localStorage.setItem("keen.scan.mode", m); } catch { /* remembering is optional */ }
+  };
 
   const loadRecent = useCallback(async () => {
     try {
@@ -110,7 +120,7 @@ export default function QrScanner() {
     if (busyRef.current) return;
     busyRef.current = true;
     try {
-      const res = await api.attendanceScan(code);
+      const res = await api.attendanceScan(code, modeRef.current === "ask" ? undefined : modeRef.current);
       setResult(res);
       setPendingCode(res.action === "choose" ? code : "");
       // Jump to the side that this card belongs to.
@@ -260,6 +270,22 @@ export default function QrScanner() {
         </div>
 
         <div className="space-y-4">
+          <div className="rounded-2xl border border-keen-border bg-white p-3 shadow-sm">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-keen-muted">When a teacher or staff card is scanned</p>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+              {[["in", "Check-in"], ["out", "Check-out"], ["ask", "Ask each time"]].map(([id, label]) => (
+                <button key={id} type="button" onClick={() => setMode(id)}
+                  className={"rounded-lg px-3 py-2.5 text-sm font-extrabold " + (mode === id
+                    ? id === "out" ? "bg-amber-500 text-white shadow-sm" : id === "in" ? "bg-emerald-600 text-white shadow-sm" : "bg-white text-keen-charcoal shadow-sm"
+                    : "text-keen-muted hover:text-keen-charcoal")}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-keen-muted">
+              {mode === "ask" ? "After the scan you will press Check-in or Check-out." : `Scanning a teacher or staff card now marks ${mode === "in" ? "check-in" : "check-out"} straight away. Students are not affected.`}
+            </p>
+          </div>
           <div
             className={
               "min-h-[11rem] rounded-2xl border-2 p-5 shadow-sm " +

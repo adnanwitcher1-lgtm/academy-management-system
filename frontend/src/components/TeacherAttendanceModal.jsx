@@ -31,6 +31,42 @@ const fmtLong = (iso) =>
       })
     : "";
 
+// "In 3:10 PM - Out 5:00 PM (early going)" for a QR-scanned day; nothing for a hand-marked one.
+function TimesText({ r }) {
+  if (!r.in_time && !r.out_time) return null;
+  return (
+    <span className={"text-xs font-semibold " + (r.left_early ? "text-amber-700" : "text-slate-500")}>
+      {r.in_time ? "In " + r.in_time : ""}
+      {r.out_time ? (r.in_time ? " - " : "") + "Out " + r.out_time + (r.left_early ? " (early going)" : "") : ""}
+    </span>
+  );
+}
+
+// Office staff and other card holders: read only, they check in and out on the QR scanner.
+function StaffTable({ staff }) {
+  if (!staff?.length) return null;
+  return (
+    <div className="mt-6">
+      <h4 className="mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-400">Staff (other cards, marked on the QR scanner)</h4>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs uppercase text-slate-400"><th className="py-2">Name</th><th>Designation</th><th>Status</th><th>Time</th></tr>
+        </thead>
+        <tbody>
+          {staff.map((r) => (
+            <tr key={r.card} className="border-t border-slate-100">
+              <td className="py-2.5 font-semibold text-keen-charcoal">{r.name}</td>
+              <td className="text-slate-500">{r.designation}</td>
+              <td><span className={"rounded-full px-3 py-1 text-xs font-bold " + BADGE[r.status || "none"]}>{LABEL[r.status || "none"]}</span></td>
+              <td><TimesText r={r} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Chip({ label, value, cls }) {
   return (
     <span className={"rounded-full px-3 py-1 text-xs font-bold " + cls}>
@@ -45,6 +81,7 @@ export default function TeacherAttendanceModal({ onClose }) {
   // ---- mark tab ----
   const [day, setDay] = useState(localDay());
   const [rows, setRows] = useState([]);
+  const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -53,6 +90,7 @@ export default function TeacherAttendanceModal({ onClose }) {
   // ---- by-date tab (read-only) ----
   const [viewDay, setViewDay] = useState(localDay());
   const [viewRows, setViewRows] = useState([]);
+  const [viewStaff, setViewStaff] = useState([]);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState("");
   const [viewStatus, setViewStatus] = useState("");
@@ -72,6 +110,7 @@ export default function TeacherAttendanceModal({ onClose }) {
     try {
       const res = await api.teacherAttendanceSheet(day);
       setRows(res.rows || []);
+      setStaff(res.staff || []);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -89,6 +128,7 @@ export default function TeacherAttendanceModal({ onClose }) {
     try {
       const res = await api.teacherAttendanceSheet(viewDay);
       setViewRows(res.rows || []);
+      setViewStaff(res.staff || []);
     } catch (e) {
       setViewError(e.message);
     } finally {
@@ -222,7 +262,10 @@ export default function TeacherAttendanceModal({ onClose }) {
                     key={r.teacher}
                     className="flex flex-wrap items-center gap-3 border-b border-slate-100 py-3 last:border-0"
                   >
-                    <div className="w-44 text-sm font-semibold text-keen-charcoal">{r.name}</div>
+                    <div className="w-44 text-sm font-semibold text-keen-charcoal">
+                      {r.name}
+                      <span className="block"><TimesText r={r} /></span>
+                    </div>
                     <div className="flex gap-1.5">
                       {OPTIONS.map(([value, label, active]) => (
                         <button
@@ -248,6 +291,7 @@ export default function TeacherAttendanceModal({ onClose }) {
                     />
                   </div>
                 ))}
+              {!loading && <StaffTable staff={staff} />}
             </div>
 
             <div className="flex justify-end gap-3 border-t border-slate-100 bg-slate-50 px-6 py-4">
@@ -328,6 +372,8 @@ export default function TeacherAttendanceModal({ onClose }) {
                           <th className="py-2">#</th>
                           <th>Teacher</th>
                           <th>Status</th>
+                          <th>Check-in</th>
+                          <th>Check-out</th>
                           <th>Note</th>
                         </tr>
                       </thead>
@@ -345,12 +391,17 @@ export default function TeacherAttendanceModal({ onClose }) {
                                 {LABEL[r.status || "none"]}
                               </span>
                             </td>
+                            <td className="text-slate-600">{r.in_time || "-"}</td>
+                            <td className={r.left_early ? "font-semibold text-amber-700" : "text-slate-600"}>
+                              {r.out_time ? r.out_time + (r.left_early ? " (early)" : "") : "-"}
+                            </td>
                             <td className="text-slate-500">{r.note || "-"}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   )}
+                  <StaffTable staff={viewStaff} />
                 </>
               )}
             </div>

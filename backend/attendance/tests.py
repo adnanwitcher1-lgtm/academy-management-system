@@ -364,3 +364,43 @@ class TimingsTests(TestCase):
         self.set_times(start="15:00", end="18:00", auto_absent_since="2026-10-21", auto_absent_teachers=True)
         run_auto_absent(force=True, now=self.at(19, 0))
         self.assertEqual(TeacherAttendance.objects.filter(teacher=self.tp, status="absent").count(), 1)
+
+
+class SheetSaveKeepsScanTimesTests(TimingsTests):
+    """Saving a class or teacher sheet by hand must not wipe the arrival / leaving time a scan recorded."""
+
+    def test_class_sheet_save_keeps_scan_time(self):
+        self.set_times(start="15:00", end="18:00", student_checkout=True)
+        self.scan(self.roster.qr_token, self.at(15, 7))
+        self.scan(self.roster.qr_token, self.at(17, 0))
+        before = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        r = self.api.post(
+            "/api/attendance/sheet/",
+            {"school_class": self.klass.id, "date": "2026-10-21", "records": [{"student": self.ali.id, "status": "present", "note": "QR scan"}]},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        after = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        self.assertEqual(after.marked_at, before.marked_at)
+        self.assertEqual(after.check_out_at, before.check_out_at)
+        self.assertTrue(after.left_early)
+        # marking him absent by hand clears the times
+        self.api.post("/api/attendance/sheet/", {"school_class": self.klass.id, "date": "2026-10-21", "records": [{"student": self.ali.id, "status": "absent", "note": ""}]}, format="json")
+        gone = AttendanceEntry.objects.get(student=self.ali, date=WEDNESDAY)
+        self.assertIsNone(gone.check_out_at)
+
+    def test_teacher_sheet_shows_times_and_staff_and_keeps_them_on_save(self):
+        from accounts.models import CustomCard
+
+        self.set_times(start="15:00", end="18:00")
+        card = CustomCard.objects.create(name="Mr Guest", designation="Accountant")
+        self.scan_as(self.tp.qr_token, self.at(15, 10), "in")
+        self.scan_as(self.tp.qr_token, self.at(17, 0), "out")
+        self.scan_as(card.qr_token, self.at(15, 0), "in")
+        sheet = self.api.get("/api/attendance/teachers/sheet/?date=2026-10-21")
+        row = sheet.data["rows"][0]
+        self.assertEqual((row["in_time"], row["out_time"], row["left_early"]), ("3:10 PM", "5:00 PM", True))
+        self.assertEqual(sheet.data["staff"][0]["in_time"], "3:00 PM")
+        self.api.post("/api/attendance/teachers/sheet/", {"date": "2026-10-21", "entries": [{"teacher": self.tp.id, "status": row["status"], "note": row["note"]}]}, format="json")
+        again = self.api.get("/api/attendance/teachers/sheet/?date=2026-10-21").data["rows"][0]
+        self.assertEqual((again["in_time"], again["out_time"]), ("3:10 PM", "5:00 PM"))

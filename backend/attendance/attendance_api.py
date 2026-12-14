@@ -110,9 +110,7 @@ def _build_sheet(school_class, day):
                 "roll_no": p.roster_entry.roll_no,
                 "status": e.status if e else None,
                 "note": e.note if e else "",
-                "in_time": _fmt_time(e.marked_at) if e and e.note == "QR scan" else "",
-                "out_time": _fmt_time(e.check_out_at) if e else "",
-                "left_early": bool(e and e.left_early),
+                **_times(e),
             }
         )
     summary = _summary([r["status"] for r in rows if r["status"]])
@@ -151,6 +149,48 @@ class AttendanceClassesView(APIView):
         rows = [{"id": c.id, "label": str(c)} for c in qs]
         rows.sort(key=lambda r: r["label"])
         return Response(rows)
+
+
+def _times(e):
+    """Arrival / leaving time of a QR-scanned entry, as text ('' when it was marked by hand)."""
+    scanned = bool(e and e.note == "QR scan")
+    return {
+        "in_time": _fmt_time(e.marked_at) if scanned else "",
+        "out_time": _fmt_time(e.check_out_at) if e else "",
+        "left_early": bool(e and e.left_early),
+    }
+
+
+def _save_mark(model, lookup, defaults, status, note, user, now):
+    """Save one manual mark from a sheet without destroying what a QR scan recorded.
+
+    Same status as before: only the note may change (arrival time, leaving time stay). Present <-> late: the
+    arrival and leaving times stay. Absent / leave: the times are cleared. A first mark gets 'now'."""
+    entry = model.objects.filter(**lookup).first()
+    was_in = bool(entry and entry.status in ("present", "late"))
+    to_in = status in ("present", "late")
+    if entry and was_in and to_in:
+        fields = []
+        if entry.status != status:
+            entry.status = status
+            fields.append("status")
+        if entry.note != note:
+            entry.note = note
+            fields.append("note")
+        if fields:
+            entry.marked_by = user
+            entry.save(update_fields=fields + ["marked_by"])
+        return
+    if entry and entry.status == status:  # absent -> absent, leave -> leave
+        if entry.note != note:
+            entry.note = note
+            entry.save(update_fields=["note"])
+        return
+    model.objects.update_or_create(
+        **lookup,
+        defaults={**defaults, "status": status, "note": note, "marked_at": now, "marked_by": user,
+                  "check_out_at": None, "left_early": False},
+    )
 
 
 class AttendanceSheetView(APIView):
@@ -208,17 +248,7 @@ class AttendanceSheetView(APIView):
         now = timezone.now()
         with transaction.atomic():
             for sid, st, note in cleaned:
-                AttendanceEntry.objects.update_or_create(
-                    student_id=sid,
-                    date=day,
-                    defaults={
-                        "school_class": klass,
-                        "status": st,
-                        "note": note,
-                        "marked_at": now,
-                        "marked_by": request.user,
-                    },
-                )
+                _save_mark(AttendanceEntry, {"student_id": sid, "date": day}, {"school_class": klass}, st, note, request.user, now)
         return Response(_build_sheet(klass, day))
 
 
@@ -396,12 +426,23 @@ class TeacherAttendanceSheetView(APIView):
                     "name": _teacher_name(t),
                     "status": e.status if e else "",
                     "note": e.note if e else "",
+                    **_times(e),
                 }
             )
+        saved_staff = {e.card_id: e for e in StaffAttendance.objects.filter(date=day)}
+        staff = [
+            {
+                "card": k.id, "name": k.name, "designation": k.designation or "Staff",
+                "status": saved_staff[k.id].status if k.id in saved_staff else "",
+                **_times(saved_staff.get(k.id)),
+            }
+            for k in CustomCard.objects.exclude(kind="student")
+        ]
         return Response(
             {
                 "date": day.isoformat(),
                 "rows": rows,
+                "staff": staff,
                 "summary": _summary([r["status"] for r in rows if r["status"]]),
             }
         )
@@ -426,15 +467,9 @@ class TeacherAttendanceSheetView(APIView):
                 status = item.get("status")
                 if tid not in valid_ids or status not in TEACHER_STATUSES:
                     continue
-                TeacherAttendance.objects.update_or_create(
-                    teacher_id=tid,
-                    date=day,
-                    defaults={
-                        "status": status,
-                        "note": str(item.get("note") or "")[:200],
-                        "marked_by": request.user,
-                        "marked_at": timezone.now(),
-                    },
+                _save_mark(
+                    TeacherAttendance, {"teacher_id": tid, "date": day}, {}, status,
+                    str(item.get("note") or "")[:200], request.user, timezone.now(),
                 )
                 saved += 1
         return Response({"saved": saved, "date": day.isoformat()})

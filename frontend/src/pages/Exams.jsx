@@ -188,6 +188,68 @@ function StudentResultSheet({ student, exam, subjects, onClose, initialView = "a
             </div>
           </section>
 
+          {multi ? (
+            <table className="rs-table rs-matrix">
+              <thead>
+                <tr>
+                  <th rowSpan={2}>Subject</th>
+                  {chosenExams.map((x, i) => (
+                    <th key={x.id} className="num">T-{i + 1}</th>
+                  ))}
+                  <th className="num" rowSpan={2}>Obtained</th>
+                  <th className="num" rowSpan={2}>Total</th>
+                  <th className="num" rowSpan={2}>%</th>
+                  <th className="num" rowSpan={2}>Grade</th>
+                </tr>
+                <tr>
+                  {chosenExams.map((x) => (
+                    <th key={x.id} className="num rs-sub">
+                      {x.name}
+                      {x.date ? <><br />{prettyDate(x.date)}</> : null}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {subjectNames.map((n, i) => (
+                  <tr key={n}>
+                    <td>{n}</td>
+                    {chosenExams.map((x) => {
+                      const c = cell(x.id, n);
+                      return (
+                        <td key={x.id} className="num">
+                          {c ? <>{fmt(c.obtained_marks)}<span className="rs-of"> / {fmt(c.total_marks)}</span></> : "-"}
+                        </td>
+                      );
+                    })}
+                    <td className="num">{fmt(subjectTotals[i].obt)}</td>
+                    <td className="num">{fmt(subjectTotals[i].max)}</td>
+                    <td className="num">{subjectTotals[i].pct}%</td>
+                    <td className="num"><span className="rs-pill">{gradeFor(subjectTotals[i].pct)}</span></td>
+                  </tr>
+                ))}
+                <tr style={{ fontWeight: 800, background: "#E3FAFB" }}>
+                  <td>Total</td>
+                  {grouped.map((g) => (
+                    <td key={g.exam.id} className="num">
+                      {fmt(g.obt)}<span className="rs-of"> / {fmt(g.max)}</span>
+                    </td>
+                  ))}
+                  <td className="num">{fmt(totalObt)}</td>
+                  <td className="num">{fmt(totalMax)}</td>
+                  <td className="num">{percentage}%</td>
+                  <td className="num"><span className="rs-pill">{gradeFor(percentage)}</span></td>
+                </tr>
+                <tr style={{ fontWeight: 700 }}>
+                  <td>Percentage</td>
+                  {grouped.map((g) => (
+                    <td key={g.exam.id} className="num">{g.pct}%</td>
+                  ))}
+                  <td colSpan={4}></td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
           <table className="rs-table">
             <thead>
               <tr>
@@ -226,6 +288,7 @@ function StudentResultSheet({ student, exam, subjects, onClose, initialView = "a
               })}
             </tbody>
           </table>
+          )}
 
           <section className="rs-summary">
             <div>
@@ -298,16 +361,31 @@ function FullStudentReportCard({ student, onClose }) {
     return { exam: x, items, obt, max, pct: max > 0 ? Math.round((obt / max) * 10000) / 100 : 0 };
   });
 
+  // T-column layout (several tests): one row per subject, one column per test.
+  const multi = chosenExams.length > 1;
+  const subjectNames = [];
+  for (const r of rows) {
+    const n = r.subject_name || "-";
+    if (!subjectNames.includes(n)) subjectNames.push(n);
+  }
+  const cell = (examId, subject) => rows.find((r) => String(r.exam_id) === String(examId) && (r.subject_name || "-") === subject);
+  const subjectTotals = subjectNames.map((n) => {
+    const items = rows.filter((r) => (r.subject_name || "-") === n);
+    const obt = items.reduce((sum, r) => sum + Number(r.obtained_marks || 0), 0);
+    const max = items.reduce((sum, r) => sum + Number(r.total_marks || 0), 0);
+    return { obt, max, pct: max > 0 ? Math.round((obt / max) * 1000) / 10 : 0 };
+  });
+
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-6 print:static print:bg-white print:p-0">
       <style>{sheetCss}</style>
 
-      <div className="w-full max-w-3xl">
+      <div className={"w-full " + (multi ? "max-w-5xl" : "max-w-3xl")}>
         <div className="mb-4 flex justify-end gap-2 print:hidden">
           <Button variant="quiet" onClick={onClose} className="px-4 py-2 text-sm">
             Close
           </Button>
-          <Button onClick={() => window.print()} className="px-4 py-2 text-sm">
+          <Button onClick={() => (chosenExams.length > 3 ? printLandscape() : window.print())} className="px-4 py-2 text-sm">
             {single ? "Print this result card" : "Print result card"}
           </Button>
         </div>
@@ -1652,6 +1730,10 @@ const sheetCss = `
 .rs-table td { padding: 10px 12px; border-bottom: 1px solid #e6ebf2; }
 .rs-table tbody tr:nth-child(even) td { background: #E3FAFB; }
 .rs-table .num { text-align: right; }
+.rs-matrix th, .rs-matrix td { border: 1px solid #cfd8e1; }
+.rs-matrix .num { text-align: center; }
+.rs-matrix .rs-sub { font-size: .66rem; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.rs-of { opacity: .6; font-size: .85em; }
 .rs-pill { display: inline-block; min-width: 32px; text-align: center; padding: 2px 8px; border-radius: 999px; background: #E3FAFB; color: #0A8F94; font-weight: 800; font-size: .8rem; }
 .rs-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 22px; }
 .rs-summary div { border: 1px solid #E3FAFB; background: #E3FAFB; border-radius: 8px; padding: 12px 14px; text-align: center; }
@@ -1672,6 +1754,10 @@ const sheetCss = `
   .rs-wide th, .rs-wide td { padding: 4px 6px !important; }
   .rs-wide th { font-size: 9.5px !important; }
   .rs-wide span { padding: 1px 6px !important; font-size: 10px !important; }
+  .rs-matrix { font-size: 11px !important; margin-bottom: 10px !important; }
+  .rs-matrix th, .rs-matrix td { padding: 4px 6px !important; }
+  .rs-sheet .rs-info, .rs-sheet .rs-summary { margin-bottom: 10px !important; padding-top: 6px !important; padding-bottom: 6px !important; }
+  .rs-sheet .rs-remarks { min-height: 40px !important; margin-bottom: 24px !important; }
   .rs-printable .overflow-x-auto { overflow: visible !important; }
   body * { visibility: hidden; }
   .rs-sheet, .rs-sheet *, .rs-printable, .rs-printable * { visibility: visible; }
